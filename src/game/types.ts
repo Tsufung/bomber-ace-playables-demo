@@ -1,9 +1,13 @@
-import type { ControlScheme, DifficultyLevel, MapSelection } from '../sdk/sdkManager';
+import type { ControlScheme, DifficultyLevel } from '../sdk/sdkManager';
 
-export type ActiveMapTheme = 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER';
+export type ActiveMapTheme = 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER' | 'CRYPT' | 'SKY';
 
-export const GRID_COLS = 13;
-export const GRID_ROWS = 11;
+export type ChibiSkinStyle = 'TROOPER' | 'SAMURAI' | 'ROBOT' | 'WITCH' | 'MAGE' | 'GHOST' | 'JET';
+
+export const WORLD_THEMES: ActiveMapTheme[] = ['MEADOW', 'ICE', 'VOLCANO', 'CYBER', 'CRYPT', 'SKY'];
+
+export const MAX_FLAME_RANGE = 3; // Max 3-tile blast radius per bomb
+export const MAX_LIVES = 5;
 
 export const enum TileType {
   EMPTY = 0,
@@ -11,13 +15,14 @@ export const enum TileType {
   CRATE = 2,
 }
 
-export type PowerUpKind = 'BOMB' | 'FLAME' | 'SPEED' | 'SHIELD';
+export type PowerUpKind = 'BOMB' | 'FLAME' | 'SPEED' | 'SHIELD' | 'GOLD';
 
 export type GamePhase = 'TITLE' | 'PLAYING' | 'STAGE_CLEAR' | 'KNOCKED_OUT';
 
 export interface ChibiSkinPalette {
   id: number;
   name: string;
+  style: ChibiSkinStyle;
   helmet: string;
   suit: string;
   accent: string;
@@ -25,16 +30,23 @@ export interface ChibiSkinPalette {
 }
 
 export const CHIBI_SKINS: ChibiSkinPalette[] = [
-  { id: 0, name: 'Sky Ace', helmet: '#2563eb', suit: '#3b82f6', accent: '#fef08a', cost: 0 },
-  { id: 1, name: 'Sun Gold', helmet: '#d97706', suit: '#f59e0b', accent: '#ffffff', cost: 80 },
-  { id: 2, name: 'Sakura', helmet: '#db2777', suit: '#f472b6', accent: '#fef08a', cost: 140 },
-  { id: 3, name: 'Mint Bot', helmet: '#059669', suit: '#10b981', accent: '#bae6fd', cost: 200 },
+  { id: 0, name: 'Ace', style: 'TROOPER', helmet: '#2563eb', suit: '#3b82f6', accent: '#fef08a', cost: 0 },
+  { id: 1, name: 'Samurai', style: 'SAMURAI', helmet: '#b91c1c', suit: '#dc2626', accent: '#facc15', cost: 15 },
+  { id: 2, name: 'Robot', style: 'ROBOT', helmet: '#475569', suit: '#64748b', accent: '#22d3ee', cost: 25 },
+  { id: 3, name: 'Witch', style: 'WITCH', helmet: '#6b21a8', suit: '#7e22ce', accent: '#fb923c', cost: 35 },
+  { id: 4, name: 'Mage', style: 'MAGE', helmet: '#1d4ed8', suit: '#4338ca', accent: '#fde047', cost: 45 },
+  { id: 5, name: 'Ghost', style: 'GHOST', helmet: '#e2e8f0', suit: '#f8fafc', accent: '#38bdf8', cost: 60 },
+  { id: 6, name: 'Jet Ace', style: 'JET', helmet: '#0284c7', suit: '#0ea5e9', accent: '#f97316', cost: 80 },
 ];
 
 export interface Actor {
   id: number;
   isPlayer: boolean;
-  x: number; // in grid tile units (e.g. 1.5 = center of col 1)
+  isBoss: boolean;
+  hp: number;
+  maxHp: number;
+  skinStyle: ChibiSkinStyle;
+  x: number;
   y: number;
   vx: number;
   vy: number;
@@ -138,15 +150,22 @@ export interface BoostPad {
 
 export interface HudState {
   phase: GamePhase;
+  world: number;
   stage: number;
+  unlockedWorlds: number;
   score: number;
   highScore: number;
   coins: number;
+  lives: number;
   stageCoinsEarned: number;
   doubleCoinsClaimed: boolean;
   bonusSlotActive: boolean;
   reviveUsed: boolean;
+  worldJustUnlocked: number | null;
   rivalsLeft: number;
+  bossHp: number;
+  bossMaxHp: number;
+  comboCount: number;
   timeRemaining: number;
   bombsCap: number;
   flameRange: number;
@@ -155,8 +174,6 @@ export interface HudState {
   adBusy: boolean;
   suddenDeath: boolean;
   difficulty: DifficultyLevel;
-  botCount: number;
   controlScheme: ControlScheme;
-  mapSelection: MapSelection;
   activeMap: ActiveMapTheme;
 }

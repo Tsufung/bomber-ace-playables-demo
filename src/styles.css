@@ -445,6 +445,149 @@ body.layout-landscape .bomb-action-btn {
   gap: 8px;
 }
 
+.world-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+
+.world-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  border-radius: 9px;
+  padding: 6px 2px;
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.world-btn.active {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.22);
+  color: #fef08a;
+}
+
+.world-btn.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.stage-dots {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 2px;
+}
+
+.stage-dot {
+  flex: 1;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  font-size: 10px;
+  font-weight: 900;
+  color: #94a3b8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage-dot.cleared {
+  background: #16a34a;
+  border-color: #4ade80;
+  color: #ffffff;
+}
+
+.stage-dot.current {
+  background: #f59e0b;
+  border-color: #fef08a;
+  color: #451a03;
+  transform: scale(1.1);
+}
+
+.stage-dot.boss {
+  border-color: #f87171;
+  color: #fca5a5;
+}
+
+.skin-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.skin-ad-tag {
+  font-size: 9px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: #d97706;
+  color: #fffbeb;
+  font-weight: 900;
+}
+
+.boss-bar-wrap {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(72vw, 290px);
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid #ef4444;
+  border-radius: 999px;
+  padding: 3px 8px;
+  z-index: 11;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.boss-bar-wrap.hidden {
+  display: none;
+}
+
+.boss-bar-label {
+  font-size: 10px;
+  font-weight: 900;
+  color: #fca5a5;
+  white-space: nowrap;
+}
+
+.boss-bar-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: #1e293b;
+  overflow: hidden;
+}
+
+.boss-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ef4444, #facc15);
+  transition: width 0.15s ease;
+}
+
+.lives-pill {
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.55);
+}
+
+.unlock-banner {
+  background: linear-gradient(90deg, #f59e0b, #eab308);
+  color: #451a03;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.unlock-banner.hidden {
+  display: none;
+}
+
 .btn {
   width: 100%;
   padding: 13px 16px;

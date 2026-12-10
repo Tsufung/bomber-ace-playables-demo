@@ -4,41 +4,48 @@
  *   and ad pacing rules (120s initial grace period + 75s interstitial cooldown).
  */
 
-export type RewardPlacement = 'revive' | 'double_coins' | 'bonus_slot';
+export type RewardPlacement = 'revive' | 'double_coins' | 'bonus_slot' | 'extra_lives' | 'unlock_skin';
 export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
 export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
-export type MapSelection = 'AUTO' | 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER';
 
 export interface RunRecord {
   score: number;
+  world: number;
   stage: number;
   difficulty: DifficultyLevel;
-  map: string;
 }
 
 export interface PlayerSaveData {
   highScore: number;
+  bestWorld: number;
   bestStage: number;
+  currentWorld: number;
+  currentStage: number;
+  unlockedWorlds: number; // 1..6
   coins: number;
+  lives: number; // 0..5
+  lastLifeTs: number;
   selectedColor: number;
   unlockedColors: number[];
   difficulty: DifficultyLevel;
-  botCount: number;
   controlScheme: ControlScheme;
-  mapSelection: MapSelection;
   bestRuns: RunRecord[];
 }
 
 export const DEFAULT_SAVE_DATA: PlayerSaveData = {
   highScore: 0,
+  bestWorld: 1,
   bestStage: 1,
+  currentWorld: 1,
+  currentStage: 1,
+  unlockedWorlds: 1,
   coins: 0,
+  lives: 5,
+  lastLifeTs: 0,
   selectedColor: 0,
   unlockedColors: [0],
   difficulty: 'NORMAL',
-  botCount: 4,
   controlScheme: 'BOTH',
-  mapSelection: 'AUTO',
   bestRuns: [],
 };
 
@@ -192,10 +199,6 @@ export class YTGameSDKManager {
       }
       if (raw && raw.trim().length > 0) {
         const parsed = JSON.parse(raw) as Partial<PlayerSaveData>;
-        const botCount =
-          typeof parsed.botCount === 'number'
-            ? Math.min(8, Math.max(4, Math.floor(parsed.botCount)))
-            : DEFAULT_SAVE_DATA.botCount;
         const difficulty: DifficultyLevel =
           parsed.difficulty === 'EASY' || parsed.difficulty === 'NORMAL' || parsed.difficulty === 'HARD'
             ? parsed.difficulty
@@ -204,21 +207,31 @@ export class YTGameSDKManager {
           parsed.controlScheme === 'BOTH' || parsed.controlScheme === 'WASD' || parsed.controlScheme === 'ARROWS'
             ? parsed.controlScheme
             : DEFAULT_SAVE_DATA.controlScheme;
-        const mapSelection: MapSelection =
-          parsed.mapSelection === 'AUTO' ||
-          parsed.mapSelection === 'MEADOW' ||
-          parsed.mapSelection === 'ICE' ||
-          parsed.mapSelection === 'VOLCANO' ||
-          parsed.mapSelection === 'CYBER'
-            ? parsed.mapSelection
-            : DEFAULT_SAVE_DATA.mapSelection;
+        const unlockedWorlds =
+          typeof parsed.unlockedWorlds === 'number'
+            ? Math.min(6, Math.max(1, Math.floor(parsed.unlockedWorlds)))
+            : 1;
+        const currentWorld =
+          typeof parsed.currentWorld === 'number'
+            ? Math.min(unlockedWorlds, Math.max(1, Math.floor(parsed.currentWorld)))
+            : 1;
+        const currentStage =
+          typeof parsed.currentStage === 'number'
+            ? Math.min(10, Math.max(1, Math.floor(parsed.currentStage)))
+            : 1;
+        const lives =
+          typeof parsed.lives === 'number'
+            ? Math.min(5, Math.max(0, Math.floor(parsed.lives)))
+            : 5;
         return {
           ...DEFAULT_SAVE_DATA,
           ...parsed,
-          botCount,
           difficulty,
           controlScheme,
-          mapSelection,
+          unlockedWorlds,
+          currentWorld,
+          currentStage,
+          lives,
           bestRuns: Array.isArray(parsed.bestRuns) ? parsed.bestRuns.slice(0, 5) : [],
           unlockedColors: Array.isArray(parsed.unlockedColors) ? parsed.unlockedColors : [0],
         };

@@ -6,8 +6,6 @@ import {
   BoostPad,
   FlameCell,
   FloatingPopup,
-  GRID_COLS,
-  GRID_ROWS,
   LavaVent,
   Particle,
   PortalPad,
@@ -16,6 +14,8 @@ import {
 } from './types';
 
 export interface RenderContextState {
+  cols: number;
+  rows: number;
   grid: TileType[][];
   actors: Actor[];
   bombs: Bomb[];
@@ -28,7 +28,7 @@ export interface RenderContextState {
   boostPads: BoostPad[];
   activeMap: ActiveMapTheme;
   time: number;
-  tutorialStep: number; // 0 = show move hint, 1 = show bomb hint, 2 = done
+  tutorialStep: number;
   shakeX: number;
   shakeY: number;
 }
@@ -95,6 +95,30 @@ const BIOME_PALETTES: Record<ActiveMapTheme, BiomePalette> = {
     crateInner: '#7c3aed',
     crateTrim: '#22d3ee',
   },
+  CRYPT: {
+    bgTop: '#2e1065',
+    bgBot: '#090414',
+    floorA: '#3b2d54',
+    floorB: '#2d2142',
+    solidBase: '#1e1b2e',
+    solidTop: '#4c3f6e',
+    solidHighlight: '#c084fc',
+    crateOuter: '#581c87',
+    crateInner: '#7e22ce',
+    crateTrim: '#e879f9',
+  },
+  SKY: {
+    bgTop: '#0284c7',
+    bgBot: '#1e3a8a',
+    floorA: '#fef3c7',
+    floorB: '#fde68a',
+    solidBase: '#92400e',
+    solidTop: '#f59e0b',
+    solidHighlight: '#fef9c3',
+    crateOuter: '#0369a1',
+    crateInner: '#0ea5e9',
+    crateTrim: '#fef08a',
+  },
 };
 
 export class ChibiRenderer {
@@ -102,17 +126,23 @@ export class ChibiRenderer {
   public offsetX = 0;
   public offsetY = 0;
 
-  public computeLayout(canvasW: number, canvasH: number, isPortrait: boolean): void {
-    const padTop = isPortrait ? 68 : 62;
-    const padBottom = isPortrait ? 158 : 26;
-    const padSide = isPortrait ? 12 : 120;
+  public computeLayout(
+    canvasW: number,
+    canvasH: number,
+    isPortrait: boolean,
+    cols = 13,
+    rows = 11
+  ): void {
+    const padTop = isPortrait ? 72 : 66;
+    const padBottom = isPortrait ? 156 : 26;
+    const padSide = isPortrait ? 10 : 120;
 
     const availW = Math.max(180, canvasW - padSide * 2);
     const availH = Math.max(160, canvasH - padTop - padBottom);
 
-    this.tileSize = Math.floor(Math.min(availW / GRID_COLS, availH / GRID_ROWS));
-    const boardW = this.tileSize * GRID_COLS;
-    const boardH = this.tileSize * GRID_ROWS;
+    this.tileSize = Math.floor(Math.min(availW / cols, availH / rows));
+    const boardW = this.tileSize * cols;
+    const boardH = this.tileSize * rows;
 
     this.offsetX = Math.floor((canvasW - boardW) / 2);
     this.offsetY = Math.floor(padTop + (availH - boardH) / 2);
@@ -122,7 +152,6 @@ export class ChibiRenderer {
     const pal = BIOME_PALETTES[state.activeMap] ?? BIOME_PALETTES.MEADOW;
     ctx.save();
 
-    // Theme-matched backdrop gradient
     const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
     bgGrad.addColorStop(0, pal.bgTop);
     bgGrad.addColorStop(1, pal.bgBot);
@@ -131,26 +160,23 @@ export class ChibiRenderer {
 
     ctx.translate(this.offsetX + state.shakeX, this.offsetY + state.shakeY);
     const ts = this.tileSize;
-    const boardW = ts * GRID_COLS;
-    const boardH = ts * GRID_ROWS;
+    const boardW = ts * state.cols;
+    const boardH = ts * state.rows;
 
-    // Board outer frame shadow + rim
     ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
     this.roundRect(ctx, -7, -3, boardW + 14, boardH + 14, 14);
     ctx.fill();
 
     // 1. Floor Tiles + Biome Details + Walls + Crates
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
         const px = c * ts;
         const py = r * ts;
         const tile = state.grid[r][c];
 
-        // Checkerboard biome turf
         ctx.fillStyle = (r + c) % 2 === 0 ? pal.floorA : pal.floorB;
         ctx.fillRect(px, py, ts, ts);
 
-        // Subtle biome micro-texture on empty tiles
         if (tile === TileType.EMPTY) {
           this.drawFloorDetail(ctx, px, py, ts, c, r, state.activeMap, state.time);
         } else if (tile === TileType.SOLID) {
@@ -161,39 +187,27 @@ export class ChibiRenderer {
       }
     }
 
-    // 1b. Special Map Mechanics (Boost Pads, Portals, Lava Vents)
-    for (const bp of state.boostPads) {
-      this.drawBoostPad(ctx, bp, ts, state.time);
-    }
-    for (const portal of state.portals) {
-      this.drawPortalPad(ctx, portal, ts, state.time);
-    }
-    for (const vent of state.lavaVents) {
-      this.drawLavaVent(ctx, vent, ts, state.time);
-    }
+    // 1b. Special Map Mechanics
+    for (const bp of state.boostPads) this.drawBoostPad(ctx, bp, ts, state.time);
+    for (const portal of state.portals) this.drawPortalPad(ctx, portal, ts, state.time);
+    for (const vent of state.lavaVents) this.drawLavaVent(ctx, vent, ts, state.time);
 
     // 2. Power-Ups
-    for (const pu of state.powerUps) {
-      this.drawPowerUp(ctx, pu, ts, state.time);
-    }
+    for (const pu of state.powerUps) this.drawPowerUp(ctx, pu, ts, state.time);
 
     // 3. Bombs
-    for (const b of state.bombs) {
-      this.drawBomb(ctx, b, ts, state.time);
-    }
+    for (const b of state.bombs) this.drawBomb(ctx, b, ts, state.time);
 
-    // 4. Explosions (Cross Flames)
-    for (const fl of state.flames) {
-      this.drawFlame(ctx, fl, ts);
-    }
+    // 4. Flames
+    for (const fl of state.flames) this.drawFlame(ctx, fl, ts);
 
-    // 5. Chibi Actors sorted by Y for crisp 2.5D overlap
+    // 5. Chibi Actors sorted by Y
     const sortedActors = [...state.actors].filter((a) => a.alive).sort((a, b) => a.y - b.y);
     for (const actor of sortedActors) {
       this.drawChibiActor(ctx, actor, ts, state.time);
     }
 
-    // 6. Particles (dust, sparks, confetti, lava embers)
+    // 6. Particles
     for (const p of state.particles) {
       const alpha = Math.max(0, 1 - p.age / p.maxAge);
       ctx.globalAlpha = alpha;
@@ -204,15 +218,13 @@ export class ChibiRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // 7. Visual 10-Second Onboarding Tutorial
+    // 7. Visual Tutorial
     if (state.tutorialStep < 2) {
       const player = state.actors.find((a) => a.isPlayer && a.alive);
-      if (player) {
-        this.drawVisualTutorial(ctx, player, ts, state.time, state.tutorialStep);
-      }
+      if (player) this.drawVisualTutorial(ctx, player, ts, state.time, state.tutorialStep);
     }
 
-    // 8. Floating Score Popups
+    // 8. Floating Popups
     ctx.textAlign = 'center';
     ctx.font = `900 ${Math.max(12, Math.floor(ts * 0.36))}px system-ui, sans-serif`;
     for (const pop of state.popups) {
@@ -246,7 +258,7 @@ export class ChibiRenderer {
       ctx.fillRect(px + ts * 0.25, py + ts * 0.65, 2, 5);
       ctx.fillRect(px + ts * 0.34, py + ts * 0.6, 2, 6);
     } else if (map === 'ICE') {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(px + ts * 0.18, py + ts * 0.28);
@@ -265,6 +277,17 @@ export class ChibiRenderer {
       ctx.strokeStyle = 'rgba(34, 211, 238, 0.14)';
       ctx.lineWidth = 1;
       ctx.strokeRect(px + 1, py + 1, ts - 2, ts - 2);
+    } else if (map === 'CRYPT' && (c + r * 3) % 5 === 0) {
+      const glow = 0.18 + Math.sin(time * 2.5 + c) * 0.12;
+      ctx.fillStyle = `rgba(192, 132, 252, ${glow})`;
+      ctx.beginPath();
+      ctx.arc(px + ts * 0.5, py + ts * 0.5, ts * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (map === 'SKY' && (c + r) % 4 === 0) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.beginPath();
+      ctx.arc(px + ts * 0.5, py + ts * 0.5, ts * 0.14, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -277,7 +300,6 @@ export class ChibiRenderer {
     map: ActiveMapTheme
   ): void {
     const pad = 1;
-    // Soft ground drop shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
     this.roundRect(ctx, x + pad + 2, y + pad + 4, ts - pad * 2, ts - pad * 2, 5);
     ctx.fill();
@@ -286,14 +308,12 @@ export class ChibiRenderer {
     this.roundRect(ctx, x + pad, y + pad, ts - pad * 2, ts - pad * 2, 5);
     ctx.fill();
 
-    // Beveled top cap
     ctx.fillStyle = pal.solidTop;
     this.roundRect(ctx, x + pad + 2, y + pad + 2, ts - pad * 2 - 4, ts * 0.72, 4);
     ctx.fill();
 
-    // Top highlight accent
     ctx.fillStyle = pal.solidHighlight;
-    if (map === 'CYBER') {
+    if (map === 'CYBER' || map === 'CRYPT') {
       ctx.strokeStyle = pal.solidHighlight;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(x + 5, y + 5, ts - 10, ts * 0.56);
@@ -323,11 +343,10 @@ export class ChibiRenderer {
     this.roundRect(ctx, x + pad + 3, y + pad + 3, ts - pad * 2 - 6, ts - pad * 2 - 8, 4);
     ctx.fill();
 
-    // Cross slats / neon frame
     ctx.strokeStyle = pal.crateTrim;
     ctx.lineWidth = Math.max(2, ts * 0.065);
     ctx.beginPath();
-    if (map === 'CYBER') {
+    if (map === 'CYBER' || map === 'SKY') {
       ctx.strokeRect(x + 7, y + 7, ts - 14, ts - 16);
     } else {
       ctx.moveTo(x + 6, y + 6);
@@ -395,7 +414,6 @@ export class ChibiRenderer {
     const cy = (vent.row + 0.5) * ts;
     const r = ts * 0.36;
 
-    // Scorched dark crater
     ctx.fillStyle = '#1c1917';
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -411,7 +429,6 @@ export class ChibiRenderer {
       ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2);
       ctx.fill();
     } else if (vent.timer <= vent.warnDuration) {
-      // Bright telegraph warning ring before eruption
       const warnRatio = 1 - vent.timer / vent.warnDuration;
       ctx.strokeStyle = `rgba(251, 146, 60, ${0.45 + warnRatio * 0.55})`;
       ctx.lineWidth = 3;
@@ -441,12 +458,12 @@ export class ChibiRenderer {
       FLAME: { bg: '#ea580c', icon: '+F' },
       SPEED: { bg: '#eab308', icon: '⚡' },
       SHIELD: { bg: '#06b6d4', icon: '🛡' },
+      GOLD: { bg: '#f59e0b', icon: '🪙' },
     };
     const spec = colors[pu.kind];
 
-    // Pulsing halo
     const halo = 1.15 + Math.sin(time * 7 + pu.id) * 0.1;
-    ctx.fillStyle = 'rgba(255,255,255,0.26)';
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
     ctx.beginPath();
     ctx.arc(cx, cy, r * halo, 0, Math.PI * 2);
     ctx.fill();
@@ -473,13 +490,11 @@ export class ChibiRenderer {
     const pulse = 1 + Math.sin(time * (10 + urgency * 20)) * (0.07 + urgency * 0.09);
     const r = ts * 0.34 * pulse;
 
-    // Shadow
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath();
     ctx.ellipse(cx, cy + r * 0.72, r * 0.92, r * 0.4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 3D Shaded Bomb sphere
     const flashRed = urgency > 0.68 && Math.floor(time * 18) % 2 === 0;
     const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.12, cx, cy, r);
     grad.addColorStop(0, flashRed ? '#fca5a5' : '#475569');
@@ -493,7 +508,6 @@ export class ChibiRenderer {
     ctx.strokeStyle = '#0f172a';
     ctx.stroke();
 
-    // Fuse cap + sparkling curved wick
     ctx.fillStyle = '#94a3b8';
     ctx.fillRect(cx - r * 0.22, cy - r * 1.05, r * 0.44, r * 0.24);
 
@@ -528,205 +542,355 @@ export class ChibiRenderer {
   }
 
   /**
-   * Upgraded Chibi Character Renderer:
-   * - Squash & stretch + hopZ spring motion
-   * - Smoothly interpolated head/eye facing + swaying scarf tail
-   * - Swinging Chibi arms, bouncy boots, glossy radial-gradient helmet, visor band,
-   *   ear-pods, dual-catchlight anime eyes, rosy cheeks, and expressive smile.
+   * Draws all 7 custom Chibi Skins (Trooper, Samurai, Robot, Witch, Mage, Ghost, Jet Ace)
+   * AND Giant World Bosses with crowns & overhead HP bars.
    */
   private drawChibiActor(ctx: CanvasRenderingContext2D, a: Actor, ts: number, time: number): void {
     const cx = a.x * ts;
     const cy = a.y * ts;
+    const bossScale = a.isBoss ? 1.36 : 1;
     const speedMag = Math.hypot(a.vx, a.vy);
     const moveBlend = Math.min(1, speedMag / Math.max(0.5, a.speed * 0.6));
 
     const walkSin = Math.sin(a.walkPhase);
+    const ghostHover = a.skinStyle === 'GHOST' ? Math.sin(time * 5 + a.id) * (ts * 0.09) + ts * 0.08 : 0;
     const bounce =
       moveBlend * Math.abs(walkSin) * (ts * 0.13) +
       (1 - moveBlend) * Math.sin(time * 3.8 + a.id) * (ts * 0.035) +
-      a.hopZ * ts;
+      a.hopZ * ts +
+      ghostHover;
     const footSwing = moveBlend * walkSin * (ts * 0.13);
     const armSwing = -footSwing * 0.9;
     const tilt = moveBlend * Math.sin(a.walkPhase) * 0.065;
 
     ctx.save();
     if (a.invulnTimer > 0 && Math.floor(time * 16) % 2 === 0) {
-      ctx.globalAlpha = 0.52;
+      ctx.globalAlpha = 0.5;
     }
 
-    // Contact shadow shrinks slightly during jump/bounce
-    const shadowScale = Math.max(0.65, 1 - bounce / (ts * 0.9));
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    // Contact shadow
+    const shadowScale = Math.max(0.6, 1 - bounce / (ts * 0.95)) * bossScale;
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
     ctx.beginPath();
     ctx.ellipse(cx, cy + ts * 0.35, ts * 0.36 * shadowScale, ts * 0.14 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Player golden ground ring
+    // Player golden ground ring or Boss fiery aura
     if (a.isPlayer) {
       ctx.strokeStyle = '#fef08a';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.ellipse(cx, cy + ts * 0.34, ts * 0.44, ts * 0.19, 0, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (a.isBoss) {
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + ts * 0.34, ts * 0.58, ts * 0.24, 0, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
-    // Apply squash/stretch + subtle running tilt anchored at feet
     ctx.translate(cx, cy + ts * 0.32);
     ctx.rotate(tilt);
-    ctx.scale(a.squashX, a.squashY);
+    ctx.scale(a.squashX * bossScale, a.squashY * bossScale);
     ctx.translate(0, -ts * 0.32 - bounce);
 
-    // 1. Swaying Scarf / Cape Tail behind body
-    const scarfWag = Math.sin(a.scarfPhase) * (ts * 0.09);
-    const scarfDirX = -a.renderFacingX * (ts * 0.26);
-    ctx.fillStyle = a.accentColor;
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(0, ts * 0.02);
-    ctx.quadraticCurveTo(
-      scarfDirX * 0.7,
-      ts * 0.14 + scarfWag,
-      scarfDirX - a.renderFacingX * ts * 0.12,
-      ts * 0.24 + scarfWag * 1.3
-    );
-    ctx.lineTo(scarfDirX * 0.3, ts * 0.22);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    // Special Back Accessories: Jet Wings!
+    if (a.skinStyle === 'JET') {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-ts * 0.12, ts * 0.02);
+      ctx.lineTo(-ts * 0.52, -ts * 0.08);
+      ctx.lineTo(-ts * 0.44, ts * 0.18);
+      ctx.lineTo(-ts * 0.12, ts * 0.14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
 
-    // 2. Bouncy Chibi Boots
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(-ts * 0.14, ts * 0.27 - Math.max(0, footSwing), ts * 0.125, ts * 0.092, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(ts * 0.14, ts * 0.27 - Math.max(0, -footSwing), ts * 0.125, ts * 0.092, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(ts * 0.12, ts * 0.02);
+      ctx.lineTo(ts * 0.52, -ts * 0.08);
+      ctx.lineTo(ts * 0.44, ts * 0.18);
+      ctx.lineTo(ts * 0.12, ts * 0.14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
-    // 3. Swinging Chibi Arms (mittens)
-    ctx.fillStyle = a.suitColor;
-    ctx.beginPath();
-    ctx.arc(-ts * 0.27, ts * 0.08 + armSwing, ts * 0.085, 0, Math.PI * 2);
-    ctx.arc(ts * 0.27, ts * 0.08 - armSwing, ts * 0.085, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Swaying Scarf / Cape Tail (skip for Ghost)
+    if (a.skinStyle !== 'GHOST') {
+      const scarfWag = Math.sin(a.scarfPhase) * (ts * 0.09);
+      const scarfDirX = -a.renderFacingX * (ts * 0.26);
+      ctx.fillStyle = a.accentColor;
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, ts * 0.02);
+      ctx.quadraticCurveTo(
+        scarfDirX * 0.7,
+        ts * 0.14 + scarfWag,
+        scarfDirX - a.renderFacingX * ts * 0.12,
+        ts * 0.24 + scarfWag * 1.3
+      );
+      ctx.lineTo(scarfDirX * 0.3, ts * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
-    // 4. Compact Chibi Torso + Scarf Collar
-    const bodyY = ts * 0.07;
-    ctx.fillStyle = a.suitColor;
-    ctx.beginPath();
-    ctx.ellipse(0, bodyY, ts * 0.24, ts * 0.21, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#0f172a';
-    ctx.stroke();
+    // Ghost Skin has a unique adorable floating sheet body!
+    if (a.skinStyle === 'GHOST') {
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -ts * 0.16, ts * 0.35, Math.PI, 0);
+      ctx.lineTo(ts * 0.35, ts * 0.24);
+      for (let i = 2; i >= -2; i--) {
+        const wx = i * (ts * 0.14);
+        const wy = ts * 0.22 + (i % 2 === 0 ? ts * 0.08 : -ts * 0.03) + Math.sin(time * 8 + i) * 2;
+        ctx.lineTo(wx, wy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Bouncy Boots
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(-ts * 0.14, ts * 0.27 - Math.max(0, footSwing), ts * 0.125, ts * 0.092, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(ts * 0.14, ts * 0.27 - Math.max(0, -footSwing), ts * 0.125, ts * 0.092, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
 
-    // Belt + Golden Buckle
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-ts * 0.21, bodyY + ts * 0.05, ts * 0.42, ts * 0.07);
-    ctx.fillStyle = a.accentColor;
-    ctx.fillRect(-ts * 0.08, bodyY + ts * 0.04, ts * 0.16, ts * 0.09);
+      // Swinging Arms
+      ctx.fillStyle = a.suitColor;
+      ctx.beginPath();
+      ctx.arc(-ts * 0.27, ts * 0.08 + armSwing, ts * 0.085, 0, Math.PI * 2);
+      ctx.arc(ts * 0.27, ts * 0.08 - armSwing, ts * 0.085, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
 
-    // 5. Oversized Chibi Head & Glossy Helmet
+      // Torso + Belt
+      const bodyY = ts * 0.07;
+      ctx.fillStyle = a.suitColor;
+      ctx.beginPath();
+      ctx.ellipse(0, bodyY, ts * 0.24, ts * 0.21, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#0f172a';
+      ctx.stroke();
+
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-ts * 0.21, bodyY + ts * 0.05, ts * 0.42, ts * 0.07);
+      ctx.fillStyle = a.accentColor;
+      ctx.fillRect(-ts * 0.08, bodyY + ts * 0.04, ts * 0.16, ts * 0.09);
+    }
+
+    // Head & Face
     const headY = -ts * 0.23;
     const headR = ts * 0.345;
-
-    // Helmet Ear-Pods
-    ctx.fillStyle = a.accentColor;
-    ctx.beginPath();
-    ctx.arc(-headR * 0.98, headY + ts * 0.03, ts * 0.09, 0, Math.PI * 2);
-    ctx.arc(headR * 0.98, headY + ts * 0.03, ts * 0.09, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = '#0f172a';
-    ctx.stroke();
-
-    // Glossy Radial-Gradient Helmet Dome
-    const hGrad = ctx.createRadialGradient(-headR * 0.32, headY - headR * 0.38, headR * 0.1, 0, headY, headR);
-    hGrad.addColorStop(0, '#ffffff');
-    hGrad.addColorStop(0.24, a.suitColor);
-    hGrad.addColorStop(0.75, a.helmetColor);
-    hGrad.addColorStop(1, '#0f172a');
-    ctx.fillStyle = hGrad;
-    ctx.beginPath();
-    ctx.arc(0, headY, headR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 2.2;
-    ctx.strokeStyle = '#0f172a';
-    ctx.stroke();
-
-    // Cute Curved Specular Highlight on Helmet
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.beginPath();
-    ctx.ellipse(-headR * 0.36, headY - headR * 0.48, headR * 0.26, headR * 0.12, -0.45, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Face Opening (tracks smooth renderFacing)
     const fx = a.renderFacingX * ts * 0.075;
     const fy = a.renderFacingY * ts * 0.035;
-    ctx.fillStyle = '#ffe5cc';
-    ctx.beginPath();
-    ctx.ellipse(fx, headY + ts * 0.07 + fy * 0.5, headR * 0.75, headR * 0.56, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
 
-    // Rosy Cheeks
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.46)';
-    ctx.beginPath();
-    ctx.arc(-headR * 0.42 + fx, headY + ts * 0.13 + fy * 0.5, ts * 0.062, 0, Math.PI * 2);
-    ctx.arc(headR * 0.42 + fx, headY + ts * 0.13 + fy * 0.5, ts * 0.062, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Expressive Blinking Anime Eyes with Dual Catchlights
-    const eyeScaleY = a.blinkTimer <= 0 ? 0.16 : 1;
-    const eyeXOff = fx * 1.15;
-    const eyeYOff = fy * 0.7;
-    for (const sx of [-0.125, 0.125]) {
-      const ex = sx * ts + eyeXOff;
-      const ey = headY + ts * 0.045 + eyeYOff;
-      ctx.fillStyle = '#0f172a';
+    if (a.skinStyle !== 'GHOST') {
+      // Ear-Pods
+      ctx.fillStyle = a.accentColor;
       ctx.beginPath();
-      ctx.ellipse(ex, ey, ts * 0.056, ts * 0.082 * eyeScaleY, 0, 0, Math.PI * 2);
+      ctx.arc(-headR * 0.98, headY + ts * 0.03, ts * 0.085, 0, Math.PI * 2);
+      ctx.arc(headR * 0.98, headY + ts * 0.03, ts * 0.085, 0, Math.PI * 2);
       ctx.fill();
-      if (eyeScaleY > 0.5) {
-        ctx.fillStyle = '#ffffff';
+      ctx.lineWidth = 1.7;
+      ctx.strokeStyle = '#0f172a';
+      ctx.stroke();
+
+      // Glossy Radial-Gradient Helmet Dome (Robot uses rounded metallic square)
+      const hGrad = ctx.createRadialGradient(-headR * 0.32, headY - headR * 0.38, headR * 0.1, 0, headY, headR);
+      hGrad.addColorStop(0, '#ffffff');
+      hGrad.addColorStop(0.24, a.suitColor);
+      hGrad.addColorStop(0.75, a.helmetColor);
+      hGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = hGrad;
+      if (a.skinStyle === 'ROBOT') {
+        this.roundRect(ctx, -headR, headY - headR * 0.92, headR * 2, headR * 1.85, 9);
+      } else {
         ctx.beginPath();
-        ctx.arc(ex - ts * 0.018, ey - ts * 0.024, ts * 0.024, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(ex + ts * 0.018, ey + ts * 0.025, ts * 0.012, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(0, headY, headR, 0, Math.PI * 2);
       }
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#0f172a';
+      ctx.stroke();
+
+      // Specular Highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
+      ctx.beginPath();
+      ctx.ellipse(-headR * 0.34, headY - headR * 0.46, headR * 0.25, headR * 0.11, -0.45, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // Cute Expressive Smile (or determined grin for rivals)
-    ctx.strokeStyle = '#7c2d12';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    if (a.isPlayer) {
-      ctx.arc(fx, headY + ts * 0.135 + eyeYOff, ts * 0.055, 0.15, Math.PI - 0.15);
+    // Face / Robot Visor
+    if (a.skinStyle === 'ROBOT') {
+      ctx.fillStyle = '#0f172a';
+      this.roundRect(ctx, -headR * 0.72 + fx * 0.5, headY - ts * 0.07, headR * 1.44, ts * 0.24, 6);
+      ctx.fill();
+      // Glowing cyan LED robot eyes
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(-ts * 0.17 + fx, headY - ts * 0.01, ts * 0.11, ts * 0.11);
+      ctx.fillRect(ts * 0.06 + fx, headY - ts * 0.01, ts * 0.11, ts * 0.11);
     } else {
-      ctx.moveTo(fx - ts * 0.045, headY + ts * 0.155 + eyeYOff);
-      ctx.lineTo(fx + ts * 0.045, headY + ts * 0.145 + eyeYOff);
-    }
-    ctx.stroke();
+      if (a.skinStyle !== 'GHOST') {
+        ctx.fillStyle = '#ffe5cc';
+        ctx.beginPath();
+        ctx.ellipse(fx, headY + ts * 0.07 + fy * 0.5, headR * 0.74, headR * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
 
-    // Springy Helmet Top Pom-Pom Crest
-    const pomSway = -a.vx * (ts * 0.016) + Math.sin(a.scarfPhase) * (ts * 0.025);
-    ctx.fillStyle = a.accentColor;
-    ctx.beginPath();
-    ctx.arc(pomSway, headY - headR * 0.96, ts * 0.115, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.7;
-    ctx.stroke();
+      // Rosy Cheeks
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.45)';
+      ctx.beginPath();
+      ctx.arc(-headR * 0.42 + fx, headY + ts * 0.13 + fy * 0.5, ts * 0.06, 0, Math.PI * 2);
+      ctx.arc(headR * 0.42 + fx, headY + ts * 0.13 + fy * 0.5, ts * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Blinking Anime Eyes
+      const eyeScaleY = a.blinkTimer <= 0 ? 0.16 : 1;
+      const eyeColor = a.skinStyle === 'GHOST' ? '#0284c7' : '#0f172a';
+      for (const sx of [-0.125, 0.125]) {
+        const ex = sx * ts + fx * 1.1;
+        const ey = headY + ts * 0.045 + fy * 0.7;
+        ctx.fillStyle = eyeColor;
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, ts * 0.056, ts * 0.082 * eyeScaleY, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (eyeScaleY > 0.5) {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(ex - ts * 0.018, ey - ts * 0.024, ts * 0.024, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Smile
+      ctx.strokeStyle = '#7c2d12';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (a.isPlayer) {
+        ctx.arc(fx, headY + ts * 0.135 + fy * 0.7, ts * 0.052, 0.15, Math.PI - 0.15);
+      } else {
+        ctx.moveTo(fx - ts * 0.045, headY + ts * 0.155 + fy * 0.7);
+        ctx.lineTo(fx + ts * 0.045, headY + ts * 0.145 + fy * 0.7);
+      }
+      ctx.stroke();
+    }
+
+    // Custom Skin Headgear!
+    if (a.skinStyle === 'SAMURAI') {
+      // Golden Samurai Kabuto Crescent Horns
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, headY - headR * 0.72);
+      ctx.lineTo(-ts * 0.34, headY - headR * 1.35);
+      ctx.lineTo(-ts * 0.12, headY - headR * 0.92);
+      ctx.lineTo(0, headY - headR * 1.05);
+      ctx.lineTo(ts * 0.12, headY - headR * 0.92);
+      ctx.lineTo(ts * 0.34, headY - headR * 1.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (a.skinStyle === 'WITCH' || a.skinStyle === 'MAGE') {
+      // Pointed Witch / Mage Wizard Hat
+      ctx.fillStyle = a.helmetColor;
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.8;
+      // Brim
+      ctx.beginPath();
+      ctx.ellipse(0, headY - headR * 0.68, headR * 1.35, ts * 0.11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Cone
+      ctx.beginPath();
+      ctx.moveTo(-headR * 0.85, headY - headR * 0.7);
+      ctx.lineTo(ts * 0.12, headY - headR * 1.75);
+      ctx.lineTo(headR * 0.85, headY - headR * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Accent band & star/buckle
+      ctx.fillStyle = a.accentColor;
+      ctx.fillRect(-ts * 0.12, headY - headR * 0.92, ts * 0.24, ts * 0.12);
+    } else if (a.skinStyle === 'JET') {
+      // Aviator Goggles on forehead
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(-ts * 0.13, headY - ts * 0.15, ts * 0.1, 0, Math.PI * 2);
+      ctx.arc(ts * 0.13, headY - ts * 0.15, ts * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (a.skinStyle === 'ROBOT') {
+      // Robot Antenna
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, headY - headR * 0.9);
+      ctx.lineTo(0, headY - headR * 1.35);
+      ctx.stroke();
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(0, headY - headR * 1.4, ts * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (a.skinStyle === 'TROOPER') {
+      // Pom-Pom Crest
+      const pomSway = -a.vx * (ts * 0.016) + Math.sin(a.scarfPhase) * (ts * 0.025);
+      ctx.fillStyle = a.accentColor;
+      ctx.beginPath();
+      ctx.arc(pomSway, headY - headR * 0.96, ts * 0.115, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+    }
+
+    // World Boss Golden Crown + Overhead Mini HP Bar
+    if (a.isBoss) {
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-ts * 0.22, headY - headR * 1.0);
+      ctx.lineTo(-ts * 0.26, headY - headR * 1.45);
+      ctx.lineTo(-ts * 0.08, headY - headR * 1.2);
+      ctx.lineTo(0, headY - headR * 1.55);
+      ctx.lineTo(ts * 0.08, headY - headR * 1.2);
+      ctx.lineTo(ts * 0.26, headY - headR * 1.45);
+      ctx.lineTo(ts * 0.22, headY - headR * 1.0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Overhead Boss HP Bar
+      const bw = ts * 0.9;
+      const bh = 5;
+      const by = headY - headR * 1.8;
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-bw / 2, by, bw, bh);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-bw / 2 + 1, by + 1, Math.max(0, (bw - 2) * (a.hp / Math.max(1, a.maxHp))), bh - 2);
+    }
 
     // Shield Bubble Aura
     if (a.hasShield || a.invulnTimer > 0) {
