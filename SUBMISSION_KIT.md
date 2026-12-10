@@ -16,7 +16,8 @@ Use the professionally drafted answers below when filling out the official **You
 - **Primary Contact Email:** `[YOUR_BUSINESS_EMAIL@DOMAIN.COM]`
 - **YouTube Channel URL (to link with Playables):** `https://www.youtube.com/@[YOUR_CHANNEL_HANDLE]`
 - **Game Status:** Complete, playable HTML5 build with YouTube Playables SDK v1 already integrated and tested.
-- **Public Playable Demo URL:** `[PASTE YOUR GITHUB PAGES OR FIREBASE HOSTING URL HERE — see Section 2]`
+- **Public Playable Demo URL:** `https://tsufung.github.io/bomber-ace-playables-demo/`
+- **Demo Repository:** `https://github.com/Tsufung/bomber-ace-playables-demo`
 
 ### Elevator Pitch (2–3 Sentences)
 > **Bomber Ace: Chibi Blast** is an instant-play tactical arcade arena game featuring original animated Chibi troopers battling smart AI rivals across destructible arenas. Players place timed bombs, trigger explosive chain reactions, grab power-ups, and survive shrinking Sudden Death rounds in crisp 60–90 second sessions. Built from the ground up for YouTube Playables, it loads in under half a second (~15 KB gzipped) and adapts seamlessly across portrait mobile (9:16), square (1:1), and desktop (16:9).
