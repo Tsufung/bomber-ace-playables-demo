@@ -13,6 +13,7 @@ import {
   CHIBI_SKINS,
   ChibiSkinStyle,
   FlameCell,
+  FlameDir,
   FloatingPopup,
   GamePhase,
   HudState,
@@ -72,6 +73,7 @@ export class BomberGameEngine {
   private cols = 9;
   private rows = 7;
   private grid: TileType[][] = [];
+  private fogGrid: number[][] | null = null; // Story Campaign Fog of War
   private actors: Actor[] = [];
   private bombs: Bomb[] = [];
   private flames: FlameCell[] = [];
@@ -658,14 +660,36 @@ export class BomberGameEngine {
     return tile === TileType.EMPTY || tile === TileType.WATER || tile === TileType.TALL_GRASS;
   }
 
+  private updateFogOfWar(px: number, py: number): void {
+    if (!this.fogGrid) return;
+    const visionR = 4.35;
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        if (this.fogGrid[r][c] === 2) {
+          this.fogGrid[r][c] = 1;
+        }
+        const dist = Math.hypot(c + 0.5 - px, r + 0.5 - py);
+        if (dist <= visionR) {
+          this.fogGrid[r][c] = 2;
+        }
+      }
+    }
+  }
+
+  /**
+   * Bottom-to-Top Story Expedition (13x21) with True Fog of War!
+   * Player starts at the bottom, pushes north clearing fog & hunting hidden bots,
+   * and unseals the Black Hole Portal at the top summit!
+   */
   private setupStoryChapter(chapterNum: number, applyBonus: boolean): void {
-    const cols = 17;
-    const rows = 13;
+    const cols = 13;
+    const rows = 21;
     this.cols = cols;
     this.rows = rows;
     this.activeMap = WORLD_THEMES[(chapterNum - 1) % WORLD_THEMES.length];
 
     this.grid = [];
+    this.fogGrid = Array.from({ length: rows }, () => Array<number>(cols).fill(0));
     this.actors = [];
     this.bombs = [];
     this.flames = [];
@@ -675,14 +699,17 @@ export class BomberGameEngine {
     this.lavaVents = [];
     this.portals = [];
     this.boostPads = [];
-    this.blackHole = { col: cols - 2, row: rows - 2, unlocked: false };
-    this.cameraX = 1.5;
-    this.cameraY = 1.5;
+
+    const startCol = Math.floor(cols / 2); // col 6
+    const startRow = rows - 2; // row 19 (bottom!)
+    this.blackHole = { col: startCol, row: 1, unlocked: false }; // top summit!
+    this.cameraX = startCol + 0.5;
+    this.cameraY = startRow + 0.5;
     this.storyBannerText = `${t(`STORY_TITLE_${chapterNum}`)}: ${t(`STORY_DESC_${chapterNum}`)}`;
     this.storyBannerTimer = 6.5;
 
     const tuning = this.getAutoTuning();
-    this.timeRemaining = 180;
+    this.timeRemaining = 200;
     this.suddenDeath = false;
     this.suddenDeathTimer = 0;
     this.suddenDeathPath = this.buildSpiralPath();
@@ -694,43 +721,64 @@ export class BomberGameEngine {
     this.comboCount = 0;
     this.comboTimer = 0;
 
-    // 1. Open exploration arena with Stone pillars + 5 Natural Elements
+    // 1. Build tall bottom-to-top exploration maze
     for (let r = 0; r < rows; r++) {
       const row: TileType[] = [];
       for (let c = 0; c < cols; c++) {
         const isBorder = r === 0 || r === rows - 1 || c === 0 || c === cols - 1;
-        const isPillar = r % 2 === 0 && c % 2 === 0 && !((c === 8 || r === 6) && (c + r) % 4 === 0);
+        const isPillar = r % 2 === 0 && c % 2 === 0;
         if (isBorder || isPillar) row.push(TileType.SOLID);
         else row.push(TileType.EMPTY);
       }
       this.grid.push(row);
     }
 
-    // Natural WATER stream winding across the middle (walkable, slows speed!)
-    const riverCols = chapterNum % 2 === 1 ? [7, 8, 9] : [5, 11];
-    for (const rc of riverCols) {
-      for (let r = 2; r < rows - 2; r++) {
-        if (this.grid[r][rc] === TileType.EMPTY && r !== 6) {
-          this.grid[r][rc] = TileType.WATER;
+    // Natural biome terrain overlays
+    if (this.activeMap === 'WATER' || this.activeMap === 'MEADOW') {
+      // Shimmering cross river bands
+      for (const wr of [7, 13]) {
+        for (let c = 2; c < cols - 2; c++) {
+          if (this.grid[wr][c] === TileType.EMPTY && c !== startCol) {
+            this.grid[wr][c] = TileType.WATER;
+          }
+        }
+      }
+    }
+    if (this.activeMap === 'MEADOW' || this.activeMap === 'DESERT') {
+      for (let r = 2; r < rows - 3; r++) {
+        for (let c = 1; c < cols - 1; c++) {
+          if (this.grid[r][c] === TileType.EMPTY && (c * 7 + r * 5) % 9 === 0) {
+            this.grid[r][c] = TileType.TALL_GRASS;
+          }
         }
       }
     }
 
-    // Natural EARTH tall-grass patches scattered around the open realm
-    for (let r = 1; r < rows - 1; r++) {
-      for (let c = 1; c < cols - 1; c++) {
-        if (this.grid[r][c] === TileType.EMPTY && (c * 5 + r * 7) % 11 === 0) {
-          this.grid[r][c] = TileType.TALL_GRASS;
-        }
-      }
-    }
+    // Spawn hidden guardians in upper & middle fogged zones (rows 2..14)
+    const guardCandidates: Array<[number, number]> = [
+      [startCol, 3],
+      [3, 5],
+      [9, 5],
+      [3, 9],
+      [9, 9],
+      [startCol, 11],
+      [3, 13],
+      [9, 13],
+    ];
+    const guardCount = chapterNum === 6 ? 6 : Math.min(8, 3 + chapterNum);
+    const guardSpawns = guardCandidates.slice(0, guardCount);
 
-    // Spawns: Player at (1,1), Black Hole at (cols-2, rows-2), 3..7 guardians (Ch.6 has Final Boss!)
-    const guardCount = chapterNum === 6 ? 5 : Math.min(7, 2 + chapterNum);
-    const guardSpawns = this.generateSpawnSlots(cols, rows, guardCount);
-
-    const safeKeys = new Set<string>([`${cols - 2},${rows - 2}`, `${cols - 3},${rows - 2}`, `${cols - 2},${rows - 3}`]);
-    for (const [sc, sr] of [[1, 1] as [number, number], ...guardSpawns]) {
+    const safeKeys = new Set<string>([
+      `${startCol},${startRow}`,
+      `${startCol - 1},${startRow}`,
+      `${startCol + 1},${startRow}`,
+      `${startCol},${startRow - 1}`,
+      `${startCol},1`,
+      `${startCol - 1},1`,
+      `${startCol + 1},1`,
+      `${startCol},2`,
+    ]);
+    for (const [sc, sr] of guardSpawns) {
       safeKeys.add(`${sc},${sr}`);
       for (const [dc, dr] of [
         [1, 0],
@@ -744,13 +792,13 @@ export class BomberGameEngine {
       }
     }
 
-    // Natural FIRE (Lava Vents) in Ch. 3, 5, 6
-    if (chapterNum === 3 || chapterNum === 5 || chapterNum === 6) {
+    // Biome Hazards: Volcano Lava Vents & Cyber Portals/Boosts
+    if (this.activeMap === 'VOLCANO' || chapterNum === 6) {
       for (const [vc, vr] of [
-        [5, 3],
-        [11, 3],
-        [5, 9],
-        [11, 9],
+        [3, 7],
+        [9, 7],
+        [3, 15],
+        [9, 15],
       ]) {
         if (this.isWalkableTile(this.grid[vr]?.[vc])) {
           this.grid[vr][vc] = TileType.EMPTY;
@@ -758,7 +806,7 @@ export class BomberGameEngine {
           this.lavaVents.push({
             col: vc,
             row: vr,
-            timer: 2.5 + Math.random() * 2,
+            timer: 2.4 + Math.random() * 2,
             warnDuration: 1.5,
             eruptDuration: 0.65,
             erupting: false,
@@ -766,42 +814,38 @@ export class BomberGameEngine {
         }
       }
     }
-
-    // Natural WIND (Air Boost Pads) & Warp Portals in Ch. 2, 4, 6
-    if (chapterNum === 2 || chapterNum === 4 || chapterNum === 6) {
+    if (this.activeMap === 'CYBER' || this.activeMap === 'SNOW') {
       const pads: BoostPad[] = [
-        { col: 3, row: 5, dirX: 1, dirY: 0 },
-        { col: 13, row: 7, dirX: -1, dirY: 0 },
-        { col: 9, row: 1, dirX: 0, dirY: 1 },
-        { col: 7, row: rows - 2, dirX: 0, dirY: -1 },
+        { col: startCol, row: 15, dirX: 0, dirY: -1 },
+        { col: startCol, row: 7, dirX: 0, dirY: -1 },
       ];
       for (const pad of pads) {
-        if (this.isWalkableTile(this.grid[pad.row]?.[pad.col])) {
-          this.grid[pad.row][pad.col] = TileType.EMPTY;
-          safeKeys.add(`${pad.col},${pad.row}`);
-          this.boostPads.push(pad);
-        }
+        this.grid[pad.row][pad.col] = TileType.EMPTY;
+        safeKeys.add(`${pad.col},${pad.row}`);
+        this.boostPads.push(pad);
       }
-      this.grid[3][13] = TileType.EMPTY;
-      this.grid[9][3] = TileType.EMPTY;
-      safeKeys.add('13,3');
-      safeKeys.add('3,9');
+    }
+    if (this.activeMap === 'CYBER') {
+      this.grid[15][1] = TileType.EMPTY;
+      this.grid[5][11] = TileType.EMPTY;
+      safeKeys.add('1,15');
+      safeKeys.add('11,5');
       this.portals.push(
-        { col: 13, row: 3, pairCol: 3, pairRow: 9, color: '#22d3ee' },
-        { col: 3, row: 9, pairCol: 13, pairRow: 3, color: '#facc15' }
+        { col: 1, row: 15, pairCol: 11, pairRow: 5, color: '#00f5ff' },
+        { col: 11, row: 5, pairCol: 1, pairRow: 15, color: '#ff2a85' }
       );
     }
 
-    // Crates hiding power-ups & gold along exploration routes
+    // Crates scattered throughout the misty dungeon
     for (let r = 1; r < rows - 1; r++) {
       for (let c = 1; c < cols - 1; c++) {
         if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`)) {
-          if (Math.random() < 0.42) this.grid[r][c] = TileType.CRATE;
+          if (Math.random() < 0.44) this.grid[r][c] = TileType.CRATE;
         }
       }
     }
 
-    // Spawn Player
+    // Spawn Player at bottom center!
     const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
     const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
     const extraBomb = applyBonus && this.bonusSlotActive ? 1 : 0;
@@ -816,14 +860,14 @@ export class BomberGameEngine {
       maxHp: 1,
       skinStyle: skin.style,
       bombStyle: bombSpec.kind,
-      x: 1.5,
-      y: 1.5,
+      x: startCol + 0.5,
+      y: startRow + 0.5,
       vx: 0,
       vy: 0,
       facingX: 0,
-      facingY: 1,
+      facingY: -1,
       renderFacingX: 0,
-      renderFacingY: 1,
+      renderFacingY: -1,
       squashX: 1,
       squashY: 1,
       hopZ: 0,
@@ -847,7 +891,7 @@ export class BomberGameEngine {
       aiTargetDirY: 0,
     });
 
-    // Spawn Guardians (Ch. 6 has the Shadow Bomb King Boss!)
+    // Spawn Hidden Guardians (Boss at the summit in Ch. 3 & Ch. 6!)
     for (let i = 0; i < guardSpawns.length; i++) {
       const [sc, sr] = guardSpawns[i];
       const isBoss = (chapterNum === 6 || chapterNum === 3) && i === 0;
@@ -892,10 +936,14 @@ export class BomberGameEngine {
         aiTargetDirY: 0,
       });
     }
+
+    // Reveal initial lantern radius around player at bottom!
+    this.updateFogOfWar(startCol + 0.5, startRow + 0.5);
   }
 
   private setupStage(worldNum: number, stageNum: number, applyBonus: boolean): void {
     this.blackHole = null;
+    this.fogGrid = null;
     this.storyBannerText = '';
     this.storyBannerTimer = 0;
     const [cols, rows] = this.computeGridSize(stageNum);
@@ -959,17 +1007,30 @@ export class BomberGameEngine {
       }
     }
 
-    // Biome-specific map hazards/gadgets
+    // Natural Biome features in RANKED mode too!
     const midC = Math.floor(cols / 2);
     const midR = Math.floor(rows / 2);
-    if (this.activeMap === 'VOLCANO' || this.activeMap === 'CRYPT') {
+    if (this.activeMap === 'MEADOW') {
+      for (let r = 1; r < rows - 1; r++) {
+        for (let c = 1; c < cols - 1; c++) {
+          if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`) && (c * 5 + r * 3) % 11 === 0) {
+            this.grid[r][c] = TileType.TALL_GRASS;
+          }
+        }
+      }
+    } else if (this.activeMap === 'WATER') {
+      // Shimmering lagoon water patches in the center
+      for (let r = 2; r < rows - 2; r++) {
+        if (this.grid[r][midC] === TileType.EMPTY && !safeKeys.has(`${midC},${r}`)) {
+          this.grid[r][midC] = TileType.WATER;
+        }
+      }
+    } else if (this.activeMap === 'VOLCANO') {
       const vents: Array<[number, number]> = [
         [3, 3],
         [cols - 4, rows - 4],
       ];
-      if (cols >= 13) {
-        vents.push([cols - 4, 3], [3, rows - 4]);
-      }
+      if (cols >= 13) vents.push([cols - 4, 3], [3, rows - 4]);
       for (let i = 0; i < vents.length; i++) {
         const [vc, vr] = vents[i];
         if (this.grid[vr]?.[vc] === TileType.EMPTY) {
@@ -984,16 +1045,15 @@ export class BomberGameEngine {
           });
         }
       }
-    }
-    if (this.activeMap === 'CYBER' || this.activeMap === 'SKY') {
+    } else if (this.activeMap === 'CYBER') {
       const pA: [number, number] = [3, midR | 1];
       const pB: [number, number] = [cols - 4, midR | 1];
       if (this.grid[pA[1]]?.[pA[0]] === TileType.EMPTY && this.grid[pB[1]]?.[pB[0]] === TileType.EMPTY) {
         safeKeys.add(`${pA[0]},${pA[1]}`);
         safeKeys.add(`${pB[0]},${pB[1]}`);
         this.portals.push(
-          { col: pA[0], row: pA[1], pairCol: pB[0], pairRow: pB[1], color: '#22d3ee' },
-          { col: pB[0], row: pB[1], pairCol: pA[0], pairRow: pA[1], color: '#facc15' }
+          { col: pA[0], row: pA[1], pairCol: pB[0], pairRow: pB[1], color: '#00f5ff' },
+          { col: pB[0], row: pB[1], pairCol: pA[0], pairRow: pA[1], color: '#ff2a85' }
         );
       }
       const bA: BoostPad = { col: midC | 1, row: 1, dirX: 0, dirY: 1 };
@@ -1190,10 +1250,10 @@ export class BomberGameEngine {
       if (!vent.erupting && vent.timer <= 0) {
         vent.erupting = true;
         vent.timer = vent.eruptDuration;
-        this.addFlameCell(vent.col, vent.row, true, 'FIRE');
+        this.addFlameCell(vent.col, vent.row, true, 'FIRE', 'CORE', true);
         this.spawnBurst(vent.col + 0.5, vent.row + 0.5, '#fb923c', 10);
       } else if (vent.erupting) {
-        this.addFlameCell(vent.col, vent.row, true, 'FIRE');
+        this.addFlameCell(vent.col, vent.row, true, 'FIRE', 'CORE', true);
         if (vent.timer <= 0) {
           vent.erupting = false;
           vent.timer = tuning.lavaInterval + Math.random() * 1.4;
@@ -1257,12 +1317,15 @@ export class BomberGameEngine {
       }
     }
 
-    // Smooth camera follow around player in open Story Campaign maps
+    // Smooth camera follow + live Fog of War reveal around player!
     const activePlayer = this.actors.find((a) => a.isPlayer && a.alive);
     if (activePlayer) {
       const camBlend = 1 - Math.exp(-8 * dt);
       this.cameraX += (activePlayer.x - this.cameraX) * camBlend;
       this.cameraY += (activePlayer.y - this.cameraY) * camBlend;
+      if (this.fogGrid) {
+        this.updateFogOfWar(activePlayer.x, activePlayer.y);
+      }
     }
 
     const player = this.actors.find((a) => a.isPlayer);
@@ -1325,7 +1388,7 @@ export class BomberGameEngine {
 
     const targetVx = mx * effSpeed;
     const targetVy = my * effSpeed;
-    const grip = this.activeMap === 'ICE' ? tuning.iceGrip : 22;
+    const grip = this.activeMap === 'SNOW' ? tuning.iceGrip : 22;
     const blend = 1 - Math.exp(-grip * dt);
     actor.vx += (targetVx - actor.vx) * blend;
     actor.vy += (targetVy - actor.vy) * blend;
@@ -1391,11 +1454,13 @@ export class BomberGameEngine {
       if (actor.dustTimer <= 0) {
         actor.dustTimer = 0.16;
         const dustColor =
-          this.activeMap === 'ICE'
-            ? 'rgba(224, 242, 254, 0.75)'
-            : this.activeMap === 'CYBER'
-              ? 'rgba(34, 211, 238, 0.55)'
-              : 'rgba(241, 245, 249, 0.65)';
+          this.activeMap === 'SNOW'
+            ? 'rgba(224, 242, 254, 0.8)'
+            : this.activeMap === 'DESERT'
+              ? 'rgba(253, 230, 138, 0.72)'
+              : this.activeMap === 'CYBER'
+                ? 'rgba(0, 245, 255, 0.6)'
+                : 'rgba(241, 245, 249, 0.65)';
         this.particles.push({
           x: actor.x - actor.renderFacingX * 0.18 + (Math.random() - 0.5) * 0.14,
           y: actor.y + 0.28,
@@ -1503,8 +1568,8 @@ export class BomberGameEngine {
     this.shakeTimer = 0.18;
     this.shakeIntensity = 5;
 
-    this.addFlameCell(bomb.col, bomb.row, true, bomb.style);
-    this.spawnBurst(bomb.col + 0.5, bomb.row + 0.5, spec.particleColor, 12);
+    this.addFlameCell(bomb.col, bomb.row, true, bomb.style, 'CORE', false);
+    this.spawnBurst(bomb.col + 0.5, bomb.row + 0.5, spec.particleColor, 14);
 
     const dirs: Array<[number, number]> = [
       [1, 0],
@@ -1515,6 +1580,7 @@ export class BomberGameEngine {
     const clampedRange = Math.min(MAX_FLAME_RANGE, bomb.range);
 
     for (const [dc, dr] of dirs) {
+      const dirAxis: FlameDir = dc !== 0 ? 'H' : 'V';
       for (let step = 1; step <= clampedRange; step++) {
         const c = bomb.col + dc * step;
         const r = bomb.row + dr * step;
@@ -1522,14 +1588,15 @@ export class BomberGameEngine {
         const tile = this.grid[r][c];
         if (tile === TileType.SOLID) break;
 
-        this.addFlameCell(c, r, false, bomb.style);
+        const isEnd = step === clampedRange || tile === TileType.CRATE;
+        this.addFlameCell(c, r, false, bomb.style, dirAxis, isEnd);
 
         const chained = this.bombs.find((b) => b.col === c && b.row === r);
         if (chained) chained.fuse = 0;
 
         if (tile === TileType.CRATE) {
           this.grid[r][c] = TileType.EMPTY;
-          this.spawnBurst(c + 0.5, r + 0.5, spec.particleColor, 8);
+          this.spawnBurst(c + 0.5, r + 0.5, spec.particleColor, 9);
           if (owner?.isPlayer) this.addScore(50);
           this.maybeSpawnPowerUp(c, r);
           break;
@@ -1538,14 +1605,23 @@ export class BomberGameEngine {
     }
   }
 
-  private addFlameCell(col: number, row: number, isCore: boolean, style: BombStyleKind): void {
+  private addFlameCell(
+    col: number,
+    row: number,
+    isCore: boolean,
+    style: BombStyleKind,
+    dir: FlameDir,
+    isEnd: boolean
+  ): void {
     const existing = this.flames.find((f) => f.col === col && f.row === row);
     if (existing) {
       existing.timer = existing.maxTimer;
       existing.isCore = existing.isCore || isCore;
+      existing.dir = existing.isCore ? 'CORE' : dir;
       existing.style = style;
+      existing.isEnd = existing.isEnd && isEnd;
     } else {
-      this.flames.push({ col, row, timer: 0.42, maxTimer: 0.42, style, isCore });
+      this.flames.push({ col, row, timer: 0.45, maxTimer: 0.45, style, dir, isCore, isEnd });
     }
   }
 
@@ -2044,6 +2120,7 @@ export class BomberGameEngine {
       cols: this.cols,
       rows: this.rows,
       grid: this.grid,
+      fogGrid: this.fogGrid,
       actors: this.actors,
       bombs: this.bombs,
       flames: this.flames,

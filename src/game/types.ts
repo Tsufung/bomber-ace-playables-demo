@@ -1,10 +1,12 @@
 import type { ControlScheme, GameMode } from '../sdk/sdkManager';
 
-export type ActiveMapTheme = 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER' | 'CRYPT' | 'SKY';
+export type ActiveMapTheme = 'MEADOW' | 'DESERT' | 'SNOW' | 'WATER' | 'VOLCANO' | 'CYBER';
 
 export type ChibiSkinStyle = 'TROOPER' | 'SAMURAI' | 'ROBOT' | 'WITCH' | 'MAGE' | 'GHOST' | 'JET';
 
 export type BombStyleKind = 'WATER' | 'FIRE' | 'BUBBLE' | 'LIGHTNING' | 'SLIME' | 'GALAXY';
+
+export type FlameDir = 'CORE' | 'H' | 'V';
 
 export interface BombStyleSpec {
   id: number;
@@ -101,7 +103,7 @@ export const BOMB_STYLES: BombStyleSpec[] = [
   },
 ];
 
-export const WORLD_THEMES: ActiveMapTheme[] = ['MEADOW', 'ICE', 'VOLCANO', 'CYBER', 'CRYPT', 'SKY'];
+export const WORLD_THEMES: ActiveMapTheme[] = ['MEADOW', 'DESERT', 'SNOW', 'WATER', 'VOLCANO', 'CYBER'];
 
 export const MAX_FLAME_RANGE = 3; // Max 3-tile blast radius per bomb
 export const MAX_LIVES = 5;
@@ -195,7 +197,9 @@ export interface FlameCell {
   timer: number;
   maxTimer: number;
   style: BombStyleKind;
+  dir: FlameDir;
   isCore: boolean;
+  isEnd: boolean;
 }
 
 export interface PowerUpItem {

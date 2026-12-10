@@ -19,6 +19,7 @@ export interface RenderContextState {
   cols: number;
   rows: number;
   grid: TileType[][];
+  fogGrid: number[][] | null; // null = no fog (Ranked); 0=unexplored, 1=explored dim, 2=live visible
   actors: Actor[];
   bombs: Bomb[];
   flames: FlameCell[];
@@ -50,80 +51,87 @@ interface BiomePalette {
   crateOuter: string;
   crateInner: string;
   crateTrim: string;
+  fogTint: string;
 }
 
 const BIOME_PALETTES: Record<ActiveMapTheme, BiomePalette> = {
   MEADOW: {
-    bgTop: '#1e3a5f',
-    bgBot: '#0f172a',
+    bgTop: '#14532d',
+    bgBot: '#052e16',
     floorA: '#4ade80',
-    floorB: '#38c76c',
+    floorB: '#22c55e',
     solidBase: '#334155',
     solidTop: '#64748b',
-    solidHighlight: '#cbd5e1',
-    crateOuter: '#92400e',
+    solidHighlight: '#86efac',
+    crateOuter: '#78350f',
     crateInner: '#d97706',
-    crateTrim: '#78350f',
+    crateTrim: '#92400e',
+    fogTint: 'rgba(6, 28, 16, ',
   },
-  ICE: {
-    bgTop: '#0c4a6e',
-    bgBot: '#0f172a',
-    floorA: '#bae6fd',
-    floorB: '#93c5fd',
+  DESERT: {
+    bgTop: '#92400e',
+    bgBot: '#451a03',
+    floorA: '#fde68a',
+    floorB: '#fcd34d',
+    solidBase: '#9a3412',
+    solidTop: '#d97706',
+    solidHighlight: '#fef3c7',
+    crateOuter: '#7c2d12',
+    crateInner: '#b45309',
+    crateTrim: '#fef08a',
+    fogTint: 'rgba(42, 22, 6, ',
+  },
+  SNOW: {
+    bgTop: '#0369a1',
+    bgBot: '#0c4a6e',
+    floorA: '#f0f9ff',
+    floorB: '#bae6fd',
     solidBase: '#1d4ed8',
     solidTop: '#60a5fa',
-    solidHighlight: '#e0f2fe',
+    solidHighlight: '#ffffff',
     crateOuter: '#0369a1',
     crateInner: '#38bdf8',
-    crateTrim: '#0c4a6e',
+    crateTrim: '#e0f2fe',
+    fogTint: 'rgba(8, 24, 48, ',
+  },
+  WATER: {
+    bgTop: '#0e7490',
+    bgBot: '#083344',
+    floorA: '#99f6e4',
+    floorB: '#5eead4',
+    solidBase: '#155e75',
+    solidTop: '#0891b2',
+    solidHighlight: '#ccfbf1',
+    crateOuter: '#854d0e',
+    crateInner: '#eab308',
+    crateTrim: '#fef9c3',
+    fogTint: 'rgba(4, 28, 38, ',
   },
   VOLCANO: {
     bgTop: '#450a0a',
     bgBot: '#1c1917',
     floorA: '#44403c',
-    floorB: '#36322f',
+    floorB: '#292524',
     solidBase: '#1c1917',
     solidTop: '#57534e',
     solidHighlight: '#f97316',
     crateOuter: '#7c2d12',
     crateInner: '#c2410c',
-    crateTrim: '#431407',
+    crateTrim: '#fb923c',
+    fogTint: 'rgba(24, 8, 6, ',
   },
   CYBER: {
     bgTop: '#0f172a',
     bgBot: '#020617',
     floorA: '#1e293b',
-    floorB: '#162033',
-    solidBase: '#0f172a',
+    floorB: '#0f172a',
+    solidBase: '#020617',
     solidTop: '#334155',
-    solidHighlight: '#22d3ee',
+    solidHighlight: '#00f5ff',
     crateOuter: '#4c1d95',
     crateInner: '#7c3aed',
-    crateTrim: '#22d3ee',
-  },
-  CRYPT: {
-    bgTop: '#2e1065',
-    bgBot: '#090414',
-    floorA: '#3b2d54',
-    floorB: '#2d2142',
-    solidBase: '#1e1b2e',
-    solidTop: '#4c3f6e',
-    solidHighlight: '#c084fc',
-    crateOuter: '#581c87',
-    crateInner: '#7e22ce',
-    crateTrim: '#e879f9',
-  },
-  SKY: {
-    bgTop: '#0284c7',
-    bgBot: '#1e3a8a',
-    floorA: '#fef3c7',
-    floorB: '#fde68a',
-    solidBase: '#92400e',
-    solidTop: '#f59e0b',
-    solidHighlight: '#fef9c3',
-    crateOuter: '#0369a1',
-    crateInner: '#0ea5e9',
-    crateTrim: '#fef08a',
+    crateTrim: '#00f5ff',
+    fogTint: 'rgba(4, 6, 22, ',
   },
 };
 
@@ -245,19 +253,39 @@ export class ChibiRenderer {
     for (const vent of state.lavaVents) this.drawLavaVent(ctx, vent, ts, state.time);
     if (state.blackHole) this.drawBlackHole(ctx, state.blackHole, ts, state.time);
 
-    // 2. Power-Ups
-    for (const pu of state.powerUps) this.drawPowerUp(ctx, pu, ts, state.time);
+    // 2. Power-Ups (hidden inside unexplored fog!)
+    const fog = state.fogGrid;
+    for (const pu of state.powerUps) {
+      if (fog && (fog[pu.row]?.[pu.col] ?? 0) < 1) continue;
+      this.drawPowerUp(ctx, pu, ts, state.time);
+    }
 
-    // 3. Bombs
-    for (const b of state.bombs) this.drawBomb(ctx, b, ts, state.time);
+    // 3. Bombs (visible only in active vision or explored tiles)
+    for (const b of state.bombs) {
+      if (fog && (fog[b.row]?.[b.col] ?? 0) < 2) continue;
+      this.drawBomb(ctx, b, ts, state.time);
+    }
 
-    // 4. Flames
-    for (const fl of state.flames) this.drawFlame(ctx, fl, ts);
+    // 4. Elemental Explosions (Water streams, Fire tongues, Lightning bolts, Bubbles, Slime, Galaxy!)
+    for (const fl of state.flames) {
+      if (fog && (fog[fl.row]?.[fl.col] ?? 0) < 1) continue;
+      this.drawFlame(ctx, fl, ts, state.time);
+    }
 
-    // 5. Chibi Actors sorted by Y
+    // 5. Chibi Actors sorted by Y (Bots hidden inside Fog of War until player approaches!)
     const sortedActors = [...state.actors].filter((a) => a.alive).sort((a, b) => a.y - b.y);
     for (const actor of sortedActors) {
+      if (!actor.isPlayer && fog) {
+        const ac = Math.floor(actor.x);
+        const ar = Math.floor(actor.y);
+        if ((fog[ar]?.[ac] ?? 0) < 2) continue;
+      }
       this.drawChibiActor(ctx, actor, ts, state.time);
+    }
+
+    // 5c. Fog of War Mist Overlay (Story Campaign)
+    if (fog) {
+      this.drawFogOfWar(ctx, fog, state.cols, state.rows, ts, pal, state.time);
     }
 
     // 5b. Compass Arrow around Player guiding toward Unlocked Black Hole!
@@ -314,41 +342,113 @@ export class ChibiRenderer {
     map: ActiveMapTheme,
     time: number
   ): void {
-    if (map === 'MEADOW' && (c * 7 + r * 13) % 5 === 0) {
-      ctx.fillStyle = 'rgba(22, 101, 52, 0.25)';
-      ctx.fillRect(px + ts * 0.25, py + ts * 0.65, 2, 5);
-      ctx.fillRect(px + ts * 0.34, py + ts * 0.6, 2, 6);
-    } else if (map === 'ICE') {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-      ctx.lineWidth = 1.5;
+    const hash = (c * 17 + r * 31) % 12;
+    if (map === 'MEADOW') {
+      // Lush meadow blades & tiny daisies
+      if (hash < 4) {
+        ctx.fillStyle = 'rgba(21, 128, 61, 0.4)';
+        ctx.fillRect(px + ts * 0.22, py + ts * 0.62, 2.5, 6);
+        ctx.fillRect(px + ts * 0.34, py + ts * 0.56, 2.5, 8);
+        ctx.fillRect(px + ts * 0.46, py + ts * 0.64, 2, 5);
+      } else if (hash === 7) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(px + ts * 0.68, py + ts * 0.34, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(px + ts * 0.68, py + ts * 0.34, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (map === 'DESERT') {
+      // Golden desert sand dune ripples & tiny pebbles
+      ctx.strokeStyle = 'rgba(180, 83, 9, 0.25)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(px + ts * 0.18, py + ts * 0.28);
+      ctx.moveTo(px + ts * 0.12, py + ts * 0.45);
+      ctx.quadraticCurveTo(px + ts * 0.5, py + ts * 0.32, px + ts * 0.88, py + ts * 0.45);
+      ctx.stroke();
+      if (hash === 3) {
+        ctx.fillStyle = 'rgba(146, 64, 14, 0.35)';
+        ctx.beginPath();
+        ctx.arc(px + ts * 0.3, py + ts * 0.72, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (map === 'SNOW') {
+      // Crisp snow sparkles & frost glints
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(px + ts * 0.16, py + ts * 0.28);
       ctx.lineTo(px + ts * 0.42, py + ts * 0.14);
       ctx.stroke();
-    } else if (map === 'VOLCANO' && (c * 3 + r * 5) % 4 === 0) {
-      const glow = 0.28 + Math.sin(time * 3 + c + r) * 0.15;
-      ctx.strokeStyle = `rgba(249, 115, 22, ${glow})`;
+      if (hash < 3) {
+        const tw = 0.45 + Math.sin(time * 4 + c + r) * 0.4;
+        ctx.fillStyle = `rgba(255, 255, 255, ${tw})`;
+        ctx.beginPath();
+        ctx.arc(px + ts * 0.72, py + ts * 0.66, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (map === 'WATER') {
+      // Sunlit tropical coral lagoon shimmer
+      const wave = Math.sin(time * 3.5 + c + r) * 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(px + ts * 0.2, py + ts * 0.7);
-      ctx.lineTo(px + ts * 0.52, py + ts * 0.48);
-      ctx.lineTo(px + ts * 0.78, py + ts * 0.62);
+      ctx.moveTo(px + ts * 0.2 + wave, py + ts * 0.5);
+      ctx.quadraticCurveTo(px + ts * 0.5 + wave, py + ts * 0.38, px + ts * 0.8 + wave, py + ts * 0.5);
+      ctx.stroke();
+    } else if (map === 'VOLCANO' && hash < 4) {
+      const glow = 0.3 + Math.sin(time * 3.2 + c + r) * 0.18;
+      ctx.strokeStyle = `rgba(249, 115, 22, ${glow})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(px + ts * 0.18, py + ts * 0.72);
+      ctx.lineTo(px + ts * 0.52, py + ts * 0.46);
+      ctx.lineTo(px + ts * 0.82, py + ts * 0.6);
       ctx.stroke();
     } else if (map === 'CYBER') {
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.14)';
+      ctx.strokeStyle = 'rgba(0, 245, 255, 0.16)';
       ctx.lineWidth = 1;
       ctx.strokeRect(px + 1, py + 1, ts - 2, ts - 2);
-    } else if (map === 'CRYPT' && (c + r * 3) % 5 === 0) {
-      const glow = 0.18 + Math.sin(time * 2.5 + c) * 0.12;
-      ctx.fillStyle = `rgba(192, 132, 252, ${glow})`;
-      ctx.beginPath();
-      ctx.arc(px + ts * 0.5, py + ts * 0.5, ts * 0.12, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (map === 'SKY' && (c + r) % 4 === 0) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.beginPath();
-      ctx.arc(px + ts * 0.5, py + ts * 0.5, ts * 0.14, 0, Math.PI * 2);
-      ctx.fill();
+      if (hash === 2) {
+        ctx.fillStyle = 'rgba(255, 42, 133, 0.26)';
+        ctx.fillRect(px + ts * 0.42, py + ts * 0.42, ts * 0.16, ts * 0.16);
+      }
+    }
+  }
+
+  private drawFogOfWar(
+    ctx: CanvasRenderingContext2D,
+    fog: number[][],
+    cols: number,
+    rows: number,
+    ts: number,
+    pal: BiomePalette,
+    time: number
+  ): void {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const level = fog[r]?.[c] ?? 0;
+        if (level === 2) continue;
+        const px = c * ts;
+        const py = r * ts;
+        if (level === 0) {
+          // Dense mysterious unexplored mist
+          ctx.fillStyle = `${pal.fogTint}0.93)`;
+          ctx.fillRect(px, py, ts + 0.5, ts + 0.5);
+          // Soft drifting cloud wisps
+          const drift = Math.sin(time * 1.4 + c * 0.9 + r * 0.7) * (ts * 0.08);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.055)';
+          ctx.beginPath();
+          ctx.arc(px + ts * 0.5 + drift, py + ts * 0.5, ts * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (level === 1) {
+          // Explored twilight veil (layout remembered, enemies hidden)
+          ctx.fillStyle = `${pal.fogTint}0.52)`;
+          ctx.fillRect(px, py, ts + 0.5, ts + 0.5);
+        }
+      }
     }
   }
 
@@ -508,10 +608,19 @@ export class ChibiRenderer {
     ctx.fill();
 
     ctx.fillStyle = pal.solidHighlight;
-    if (map === 'CYBER' || map === 'CRYPT') {
+    if (map === 'CYBER') {
       ctx.strokeStyle = pal.solidHighlight;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(x + 5, y + 5, ts - 10, ts * 0.56);
+    } else if (map === 'SNOW') {
+      // Fluffy snow cap on top of glacial pillar
+      this.roundRect(ctx, x + 3, y + 2, ts - 6, ts * 0.28, 4);
+      ctx.fill();
+    } else if (map === 'MEADOW') {
+      // Mossy vine cap on stone block
+      ctx.fillStyle = '#4ade80';
+      this.roundRect(ctx, x + 4, y + 3, ts - 8, ts * 0.2, 3);
+      ctx.fill();
     } else {
       ctx.fillRect(x + 5, y + 4, ts - 10, 3);
     }
@@ -526,7 +635,7 @@ export class ChibiRenderer {
     map: ActiveMapTheme
   ): void {
     const pad = 2;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
     this.roundRect(ctx, x + pad + 1, y + pad + 3, ts - pad * 2, ts - pad * 2, 6);
     ctx.fill();
 
@@ -541,7 +650,7 @@ export class ChibiRenderer {
     ctx.strokeStyle = pal.crateTrim;
     ctx.lineWidth = Math.max(2, ts * 0.065);
     ctx.beginPath();
-    if (map === 'CYBER' || map === 'SKY') {
+    if (map === 'CYBER' || map === 'WATER') {
       ctx.strokeRect(x + 7, y + 7, ts - 14, ts - 16);
     } else {
       ctx.moveTo(x + 6, y + 6);
@@ -870,31 +979,215 @@ export class ChibiRenderer {
     }
   }
 
-  private drawFlame(ctx: CanvasRenderingContext2D, fl: FlameCell, ts: number): void {
-    const spec = BOMB_STYLES.find((s) => s.kind === fl.style) || BOMB_STYLES[0];
+  /**
+   * Elemental Directional Explosion VFX:
+   * - WATER: Flowing cyan water jet stream + white foam ripples + splash crown
+   * - FIRE: Flickering multi-layered blazing fire tongues
+   * - LIGHTNING: Crackling jagged zig-zag electric thunderbolts
+   * - BUBBLE: Expanding overlapping pastel rainbow soap bubbles
+   * - SLIME: Oozing neon-lime acid splash blobs
+   * - GALAXY: Cosmic purple-gold laser beam with twinkling stars
+   */
+  private drawFlame(ctx: CanvasRenderingContext2D, fl: FlameCell, ts: number, time: number): void {
     const px = fl.col * ts;
     const py = fl.row * ts;
+    const cx = px + ts * 0.5;
+    const cy = py + ts * 0.5;
     const ratio = fl.timer / fl.maxTimer;
-    const scale = 0.58 + Math.sin(ratio * Math.PI * 0.75) * 0.45;
-    const pad = ((1 - scale) * ts) / 2;
+    const alpha = Math.min(1, ratio * 1.55);
+    const thick = ts * (0.48 + Math.sin(ratio * Math.PI * 0.8) * 0.36);
 
-    ctx.fillStyle = `${spec.flameOuter}${Math.min(1, ratio * 1.5)})`;
-    this.roundRect(ctx, px + pad, py + pad, ts - pad * 2, ts - pad * 2, fl.style === 'BUBBLE' ? 14 : 9);
-    ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = alpha;
 
-    const innerPad = pad + ts * 0.16;
-    ctx.fillStyle = `${spec.flameInner}${Math.min(1, ratio * 1.7)})`;
-    this.roundRect(ctx, px + innerPad, py + innerPad, ts - innerPad * 2, ts - innerPad * 2, fl.style === 'BUBBLE' ? 10 : 6);
-    ctx.fill();
-
-    // Extra visual sparkle ring for Bubble & Water splashes
-    if (fl.style === 'BUBBLE' || fl.style === 'WATER') {
-      ctx.strokeStyle = `rgba(255,255,255,${Math.min(0.85, ratio * 1.2)})`;
-      ctx.lineWidth = 1.8;
+    if (fl.style === 'WATER') {
+      // Pressurized flowing blue water stream + wavy white foam!
+      ctx.fillStyle = '#0ea5e9';
+      if (fl.dir === 'CORE') {
+        ctx.beginPath();
+        ctx.arc(cx, cy, thick * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fl.dir === 'H') {
+        this.roundRect(ctx, px, cy - thick * 0.44, ts, thick * 0.88, fl.isEnd ? thick * 0.44 : 2);
+        ctx.fill();
+      } else {
+        this.roundRect(ctx, cx - thick * 0.44, py, thick * 0.88, ts, fl.isEnd ? thick * 0.44 : 2);
+        ctx.fill();
+      }
+      // Bright aqua inner stream + animated foam waves
+      ctx.fillStyle = '#7dd3fc';
+      if (fl.dir === 'H') {
+        ctx.fillRect(px + 2, cy - thick * 0.22, ts - 4, thick * 0.44);
+      } else if (fl.dir === 'V') {
+        ctx.fillRect(cx - thick * 0.22, py + 2, thick * 0.44, ts - 4);
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, thick * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      const wOff = Math.sin(time * 22 + fl.col + fl.row) * 3;
       ctx.beginPath();
-      ctx.arc(px + ts * 0.5, py + ts * 0.5, ts * (0.28 + (1 - ratio) * 0.16), 0, Math.PI * 2);
+      if (fl.dir === 'V') {
+        ctx.moveTo(cx + wOff, py + 4);
+        ctx.quadraticCurveTo(cx - wOff, cy, cx + wOff, py + ts - 4);
+      } else {
+        ctx.moveTo(px + 4, cy + wOff);
+        ctx.quadraticCurveTo(cx, cy - wOff, px + ts - 4, cy + wOff);
+      }
       ctx.stroke();
+      ctx.restore();
+      return;
     }
+
+    if (fl.style === 'LIGHTNING') {
+      // Electric glow bed + jagged crackling zig-zag thunderbolt!
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
+      this.roundRect(ctx, px + 3, py + 3, ts - 6, ts - 6, 8);
+      ctx.fill();
+
+      const jitter = (seed: number) => Math.sin(time * 60 + seed * 13 + fl.col * 7 + fl.row * 11) * (ts * 0.22);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      if (fl.dir === 'V') {
+        ctx.moveTo(cx, py);
+        ctx.lineTo(cx + jitter(1), py + ts * 0.33);
+        ctx.lineTo(cx - jitter(2), py + ts * 0.66);
+        ctx.lineTo(cx, py + ts);
+      } else {
+        ctx.moveTo(px, cy);
+        ctx.lineTo(px + ts * 0.33, cy + jitter(1));
+        ctx.lineTo(px + ts * 0.66, cy - jitter(2));
+        ctx.lineTo(px + ts, cy);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      if (fl.dir === 'CORE') {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx, cy, thick * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (fl.style === 'BUBBLE') {
+      // Cluster of popping iridescent pastel soap bubbles!
+      const offsets: Array<[number, number, number]> = [
+        [0, 0, 0.36],
+        [-0.24, -0.18, 0.22],
+        [0.24, 0.16, 0.24],
+        [0.2, -0.22, 0.18],
+        [-0.2, 0.22, 0.19],
+      ];
+      for (let i = 0; i < offsets.length; i++) {
+        const [ox, oy, rad] = offsets[i];
+        const bx = cx + ox * ts;
+        const by = cy + oy * ts;
+        const br = rad * ts * (0.7 + (1 - ratio) * 0.55);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(244, 114, 182, 0.42)' : 'rgba(56, 189, 248, 0.45)';
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(bx - br * 0.3, by - br * 0.3, br * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (fl.style === 'SLIME') {
+      // Bubbling neon-lime acid splash wave
+      ctx.fillStyle = '#65a30d';
+      ctx.beginPath();
+      ctx.arc(cx, cy, thick * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+      if (fl.dir === 'H') {
+        this.roundRect(ctx, px, cy - thick * 0.36, ts, thick * 0.72, 10);
+        ctx.fill();
+      } else if (fl.dir === 'V') {
+        this.roundRect(ctx, cx - thick * 0.36, py, thick * 0.72, ts, 10);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#bef264';
+      ctx.beginPath();
+      ctx.arc(cx - ts * 0.14, cy - ts * 0.1, ts * 0.14, 0, Math.PI * 2);
+      ctx.arc(cx + ts * 0.16, cy + ts * 0.12, ts * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    if (fl.style === 'GALAXY') {
+      // Cosmic purple-magenta beam + golden stars!
+      ctx.fillStyle = '#9333ea';
+      if (fl.dir === 'H') {
+        this.roundRect(ctx, px, cy - thick * 0.42, ts, thick * 0.84, 8);
+        ctx.fill();
+      } else if (fl.dir === 'V') {
+        this.roundRect(ctx, cx - thick * 0.42, py, thick * 0.84, ts, 8);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, thick * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#f5d0fe';
+      ctx.beginPath();
+      ctx.arc(cx, cy, thick * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      // 4-point twinkling golden star
+      ctx.fillStyle = '#facc15';
+      const sr = ts * (0.2 + Math.sin(time * 24 + fl.col) * 0.06);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - sr);
+      ctx.lineTo(cx + sr * 0.32, cy - sr * 0.32);
+      ctx.lineTo(cx + sr, cy);
+      ctx.lineTo(cx + sr * 0.32, cy + sr * 0.32);
+      ctx.lineTo(cx, cy + sr);
+      ctx.lineTo(cx - sr * 0.32, cy + sr * 0.32);
+      ctx.lineTo(cx - sr, cy);
+      ctx.lineTo(cx - sr * 0.32, cy - sr * 0.32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Default FIRE: Blazing multi-layered licking flame tongues!
+    const flicker = Math.sin(time * 32 + fl.col * 5 + fl.row * 3) * (ts * 0.06);
+    ctx.fillStyle = '#dc2626';
+    if (fl.dir === 'H') {
+      this.roundRect(ctx, px, cy - thick * 0.48 + flicker, ts, thick * 0.96, 10);
+      ctx.fill();
+    } else if (fl.dir === 'V') {
+      this.roundRect(ctx, cx - thick * 0.48 + flicker, py, thick * 0.96, ts, 10);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, thick * 0.64, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f97316';
+    this.roundRect(ctx, px + ts * 0.14, py + ts * 0.14, ts * 0.72, ts * 0.72, 10);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, thick * 0.32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   /**
