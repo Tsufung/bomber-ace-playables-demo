@@ -46,7 +46,8 @@ function bootstrap(): void {
       </div>
       <button id="btn-bomb" class="bomb-action-btn" type="button">
         <span class="bomb-emoji">💣</span>
-        <span>${t('BOMB_BTN')}</span>
+        <span id="bomb-btn-label">${t('BOMB_BTN')}</span>
+        <span id="bomb-btn-stats" style="font-size:10px;opacity:0.92">1/5 • ✥1</span>
       </button>
     </div>
 
@@ -202,6 +203,7 @@ function bootstrap(): void {
   const dpadLeft = document.getElementById('dpad-left') as HTMLDivElement;
   const dpadRight = document.getElementById('dpad-right') as HTMLDivElement;
   const btnBomb = document.getElementById('btn-bomb') as HTMLButtonElement;
+  const bombBtnStats = document.getElementById('bomb-btn-stats') as HTMLSpanElement;
 
   const overlayTitle = document.getElementById('overlay-title') as HTMLDivElement;
   const titleStats = document.getElementById('title-stats') as HTMLDivElement;
@@ -376,6 +378,7 @@ function bootstrap(): void {
     hudScore.textContent = `${t('SCORE_LABEL')} ${hud.score}`;
     hudLives.textContent = `❤️ ${hud.lives}/${MAX_LIVES}`;
     hudCoins.textContent = `🪙 ${hud.coins}`;
+    bombBtnStats.textContent = `x${hud.bombsCap}/5 • ✥${hud.flameRange}/3`;
 
     const mins = Math.floor(hud.timeRemaining / 60);
     const secs = String(hud.timeRemaining % 60).padStart(2, '0');

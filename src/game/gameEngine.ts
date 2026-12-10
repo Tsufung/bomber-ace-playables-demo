@@ -1550,13 +1550,13 @@ export class BomberGameEngine {
   }
 
   private maybeSpawnPowerUp(col: number, row: number): void {
-    if (Math.random() > 0.42) return;
+    if (Math.random() > 0.5) return;
     const roll = Math.random();
     let kind: PowerUpKind = 'BOMB';
-    if (roll < 0.28) kind = 'BOMB';
-    else if (roll < 0.54) kind = 'FLAME';
-    else if (roll < 0.74) kind = 'SPEED';
-    else if (roll < 0.88) kind = 'SHIELD';
+    if (roll < 0.34) kind = 'BOMB';
+    else if (roll < 0.64) kind = 'FLAME';
+    else if (roll < 0.8) kind = 'SPEED';
+    else if (roll < 0.91) kind = 'SHIELD';
     else kind = 'GOLD';
 
     this.powerUps.push({ id: this.nextEntityId++, col, row, kind, age: 0 });
@@ -1571,14 +1571,18 @@ export class BomberGameEngine {
         this.powerUps.splice(i, 1);
         let label = '+1 BOMB';
         if (pu.kind === 'BOMB') {
-          actor.maxBombs = Math.min(5, actor.maxBombs + 1);
-          label = '+1 BOMB';
+          if (actor.maxBombs < 5) {
+            actor.maxBombs += 1;
+            label = `+1 BOMB (${actor.maxBombs}/5)!`;
+          } else {
+            label = 'MAX 5 BOMBS!';
+          }
         } else if (pu.kind === 'FLAME') {
           if (actor.flameRange < MAX_FLAME_RANGE) {
             actor.flameRange += 1;
-            label = `+1 BLAST (${actor.flameRange}/3)`;
+            label = `+1 RANGE (${actor.flameRange}/3)!`;
           } else {
-            label = 'MAX BLAST (3)!';
+            label = 'MAX RANGE (3)!';
           }
         } else if (pu.kind === 'SPEED') {
           actor.speed = Math.min(5.3, actor.speed + 0.45);

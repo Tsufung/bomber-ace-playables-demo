@@ -646,36 +646,105 @@ export class ChibiRenderer {
     const cx = (pu.col + 0.5) * ts;
     const bob = Math.sin(time * 5.2 + pu.id) * (ts * 0.09);
     const cy = (pu.row + 0.5) * ts + bob;
-    const r = ts * 0.35;
+    const r = ts * 0.37;
 
-    const colors: Record<PowerUpItem['kind'], { bg: string; icon: string }> = {
-      BOMB: { bg: '#2563eb', icon: '+B' },
-      FLAME: { bg: '#ea580c', icon: '+F' },
-      SPEED: { bg: '#eab308', icon: '⚡' },
-      SHIELD: { bg: '#06b6d4', icon: '🛡' },
-      GOLD: { bg: '#f59e0b', icon: '🪙' },
+    const bgMap: Record<PowerUpItem['kind'], string> = {
+      BOMB: '#2563eb',
+      FLAME: '#ea580c',
+      SPEED: '#eab308',
+      SHIELD: '#06b6d4',
+      GOLD: '#f59e0b',
     };
-    const spec = colors[pu.kind];
 
-    const halo = 1.15 + Math.sin(time * 7 + pu.id) * 0.1;
+    const halo = 1.16 + Math.sin(time * 7 + pu.id) * 0.1;
     ctx.fillStyle = 'rgba(255,255,255,0.28)';
     ctx.beginPath();
     ctx.arc(cx, cy, r * halo, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = spec.bg;
+    ctx.fillStyle = bgMap[pu.kind];
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
+    if (pu.kind === 'FLAME') {
+      // Crisp 4-way outward arrows icon (4 mũi tên ngược nhau = +1 ô nổ!)
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#fef08a';
+      ctx.lineWidth = Math.max(2, ts * 0.06);
+      const arm = r * 0.64;
+      const head = r * 0.28;
+
+      // Cross shafts
+      ctx.beginPath();
+      ctx.moveTo(-arm, 0);
+      ctx.lineTo(arm, 0);
+      ctx.moveTo(0, -arm);
+      ctx.lineTo(0, arm);
+      ctx.stroke();
+
+      // 4 outward arrowheads (Up, Down, Left, Right)
+      const tips: Array<[number, number, number]> = [
+        [0, -arm - 1, -Math.PI / 2],
+        [0, arm + 1, Math.PI / 2],
+        [-arm - 1, 0, Math.PI],
+        [arm + 1, 0, 0],
+      ];
+      for (const [tx, ty, ang] of tips) {
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.moveTo(2, 0);
+        ctx.lineTo(-head, -head * 0.72);
+        ctx.lineTo(-head, head * 0.72);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (pu.kind === 'BOMB') {
+      // Mini bomb silhouette + bold "+1" badge (+1 trái bom liên tiếp, tối đa 5!)
+      ctx.save();
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(cx - r * 0.14, cy + r * 0.14, r * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(cx + r * 0.08, cy - r * 0.32, r * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.5;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${Math.floor(ts * 0.34)}px system-ui, sans-serif`;
+      ctx.strokeText('+1', cx + r * 0.22, cy + r * 0.04);
+      ctx.fillText('+1', cx + r * 0.22, cy + r * 0.04);
+      ctx.restore();
+      return;
+    }
+
+    const icons: Record<'SPEED' | 'SHIELD' | 'GOLD', string> = {
+      SPEED: '⚡',
+      SHIELD: '🛡',
+      GOLD: '🪙',
+    };
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${Math.floor(ts * 0.34)}px system-ui, sans-serif`;
-    ctx.fillText(spec.icon, cx, cy + 1);
+    ctx.font = `900 ${Math.floor(ts * 0.35)}px system-ui, sans-serif`;
+    ctx.fillText(icons[pu.kind], cx, cy + 1);
   }
 
   private drawBomb(ctx: CanvasRenderingContext2D, b: Bomb, ts: number, time: number): void {
