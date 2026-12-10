@@ -1,0 +1,17 @@
+{
+  "name": "bomber-ace-playables",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4174 --strictPort",
+    "package": "npm run build && node scripts/package-release.mjs",
+    "deploy:firebase": "npm run build && firebase deploy --only hosting"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11"
+  }
+}
