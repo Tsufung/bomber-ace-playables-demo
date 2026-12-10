@@ -3,7 +3,7 @@ import { SoundEngine } from './audio/soundEngine';
 import { BomberGameEngine } from './game/gameEngine';
 import { BOMB_STYLES, CHIBI_SKINS, HudState, MAX_LIVES, WORLD_THEMES } from './game/types';
 import { t } from './i18n/strings';
-import { ControlScheme, YTGameSDKManager } from './sdk/sdkManager';
+import { ControlScheme, GameMode, YTGameSDKManager } from './sdk/sdkManager';
 
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -30,9 +30,19 @@ function bootstrap(): void {
       <div class="boss-bar-track"><div id="boss-bar-fill" class="boss-bar-fill"></div></div>
     </div>
 
+    <div id="story-toast" class="story-toast hidden"></div>
+
     <div id="touch-controls" class="touch-controls hidden">
-      <div id="joystick-zone" class="joystick-zone">
-        <div id="joystick-knob" class="joystick-knob"></div>
+      <div id="dpad-zone" class="dpad-zone">
+        <div></div>
+        <div id="dpad-up" class="dpad-btn">▲</div>
+        <div></div>
+        <div id="dpad-left" class="dpad-btn">◀</div>
+        <div class="dpad-center"></div>
+        <div id="dpad-right" class="dpad-btn">▶</div>
+        <div></div>
+        <div id="dpad-down" class="dpad-btn">▼</div>
+        <div></div>
       </div>
       <button id="btn-bomb" class="bomb-action-btn" type="button">
         <span class="bomb-emoji">💣</span>
@@ -47,9 +57,18 @@ function bootstrap(): void {
         <div id="title-stats" class="stats-row"></div>
 
         <div class="setting-row">
-          <div class="skin-label">${t('WORLD_LABEL')}</div>
+          <div class="skin-label">${t('MODE_LABEL')}</div>
+          <div id="mode-group" class="btn-row">
+            <button type="button" class="seg-btn" data-mode="RANKED">${t('MODE_RANKED')}</button>
+            <button type="button" class="seg-btn" data-mode="CAMPAIGN">${t('MODE_CAMPAIGN')}</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div id="map-section-label" class="skin-label">${t('WORLD_LABEL')}</div>
           <div id="world-grid" class="world-grid"></div>
           <div id="stage-dots" class="stage-dots"></div>
+          <div id="story-preview" class="story-preview-box hidden"></div>
         </div>
 
         <div class="setting-row">
@@ -165,16 +184,23 @@ function bootstrap(): void {
 
   const bossBarWrap = document.getElementById('boss-bar-wrap') as HTMLDivElement;
   const bossBarFill = document.getElementById('boss-bar-fill') as HTMLDivElement;
+  const storyToast = document.getElementById('story-toast') as HTMLDivElement;
 
+  const modeGroup = document.getElementById('mode-group') as HTMLDivElement;
+  const mapSectionLabel = document.getElementById('map-section-label') as HTMLDivElement;
   const worldGrid = document.getElementById('world-grid') as HTMLDivElement;
   const stageDots = document.getElementById('stage-dots') as HTMLDivElement;
+  const storyPreview = document.getElementById('story-preview') as HTMLDivElement;
   const bombGrid = document.getElementById('bomb-grid') as HTMLDivElement;
   const ctrlGroup = document.getElementById('ctrl-group') as HTMLDivElement;
   const pauseCtrlGroup = document.getElementById('pause-ctrl-group') as HTMLDivElement;
 
   const touchControls = document.getElementById('touch-controls') as HTMLDivElement;
-  const joystickZone = document.getElementById('joystick-zone') as HTMLDivElement;
-  const joystickKnob = document.getElementById('joystick-knob') as HTMLDivElement;
+  const dpadZone = document.getElementById('dpad-zone') as HTMLDivElement;
+  const dpadUp = document.getElementById('dpad-up') as HTMLDivElement;
+  const dpadDown = document.getElementById('dpad-down') as HTMLDivElement;
+  const dpadLeft = document.getElementById('dpad-left') as HTMLDivElement;
+  const dpadRight = document.getElementById('dpad-right') as HTMLDivElement;
   const btnBomb = document.getElementById('btn-bomb') as HTMLButtonElement;
 
   const overlayTitle = document.getElementById('overlay-title') as HTMLDivElement;
@@ -221,6 +247,29 @@ function bootstrap(): void {
 
   const renderWorldMap = (hud: HudState): void => {
     worldGrid.innerHTML = '';
+    if (hud.gameMode === 'CAMPAIGN') {
+      mapSectionLabel.textContent = 'ELEMENTAL STORY CHAPTERS (FIND 🌀 BLACK HOLE)';
+      stageDots.style.display = 'none';
+      storyPreview.classList.remove('hidden');
+      storyPreview.textContent = `${t(`STORY_TITLE_${hud.campaignChapter}`)} — ${t(`STORY_DESC_${hud.campaignChapter}`)}`;
+
+      for (let ch = 1; ch <= 6; ch++) {
+        const unlocked = ch <= hud.unlockedChapters;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `world-btn${ch === hud.campaignChapter ? ' active' : ''}${unlocked ? '' : ' locked'}`;
+        btn.disabled = !unlocked;
+        btn.textContent = unlocked ? `CH.${ch}` : `🔒${ch}`;
+        btn.addEventListener('click', () => engine.selectChapter(ch));
+        worldGrid.appendChild(btn);
+      }
+      return;
+    }
+
+    mapSectionLabel.textContent = t('WORLD_LABEL');
+    stageDots.style.display = 'flex';
+    storyPreview.classList.add('hidden');
+
     for (let w = 1; w <= WORLD_THEMES.length; w++) {
       const unlocked = w <= hud.unlockedWorlds;
       const btn = document.createElement('button');
@@ -314,8 +363,16 @@ function bootstrap(): void {
   const syncHud = (hud: HudState): void => {
     activeControlScheme = hud.controlScheme;
     hudBar.style.visibility = hud.phase === 'TITLE' ? 'hidden' : 'visible';
-    hudStage.textContent = `${t('WORLD_STAGE', { w: hud.world, s: hud.stage })} ${t(`WORLD_${hud.world}`)}`;
-    hudBots.textContent = hud.stage === 9 ? `👑 ${hud.rivalsLeft}` : `🤖 ${hud.rivalsLeft}`;
+    hudStage.textContent =
+      hud.gameMode === 'CAMPAIGN'
+        ? `${t('CHAPTER_LABEL', { n: hud.campaignChapter })} ${t(`WORLD_${hud.campaignChapter}`)}`
+        : `${t('WORLD_STAGE', { w: hud.world, s: hud.stage })} ${t(`WORLD_${hud.world}`)}`;
+    hudBots.textContent =
+      hud.gameMode === 'CAMPAIGN' && hud.blackHoleUnlocked
+        ? '🌀 ENTER'
+        : hud.stage === 9 && hud.gameMode === 'RANKED'
+          ? `👑 ${hud.rivalsLeft}`
+          : `🤖 ${hud.rivalsLeft}`;
     hudScore.textContent = `${t('SCORE_LABEL')} ${hud.score}`;
     hudLives.textContent = `❤️ ${hud.lives}/${MAX_LIVES}`;
     hudCoins.textContent = `🪙 ${hud.coins}`;
@@ -331,6 +388,10 @@ function bootstrap(): void {
       bossBarFill.style.width = `${Math.max(0, (hud.bossHp / hud.bossMaxHp) * 100)}%`;
     }
 
+    const showStory = hud.phase === 'PLAYING' && !showBossBar && hud.storyBannerText.length > 0;
+    storyToast.classList.toggle('hidden', !showStory);
+    if (showStory) storyToast.textContent = hud.storyBannerText;
+
     touchControls.classList.toggle('hidden', hud.phase !== 'PLAYING' || hud.paused || hud.adBusy);
 
     overlayTitle.classList.toggle('hidden', hud.phase !== 'TITLE');
@@ -339,6 +400,9 @@ function bootstrap(): void {
     overlayGameOver.classList.toggle('hidden', hud.phase !== 'KNOCKED_OUT');
     overlayAd.classList.toggle('hidden', !hud.adBusy);
 
+    modeGroup.querySelectorAll<HTMLButtonElement>('button[data-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === hud.gameMode);
+    });
     [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
       grp.querySelectorAll<HTMLButtonElement>('button[data-ctrl]').forEach((b) => {
         b.classList.toggle('active', b.dataset.ctrl === hud.controlScheme);
@@ -347,7 +411,10 @@ function bootstrap(): void {
 
     if (hud.phase === 'TITLE') {
       titleStats.textContent = `❤️ ${hud.lives}/${MAX_LIVES}  •  🪙 ${hud.coins}  •  ${t('BEST_LABEL')}: ${hud.highScore}`;
-      btnPlay.textContent = `${t('PLAY')} ${t('WORLD_STAGE', { w: hud.world, s: hud.stage })}`;
+      btnPlay.textContent =
+        hud.gameMode === 'CAMPAIGN'
+          ? `${t('PLAY')} ${t('CHAPTER_LABEL', { n: hud.campaignChapter })}`
+          : `${t('PLAY')} ${t('WORLD_STAGE', { w: hud.world, s: hud.stage })}`;
       btnBonusAd.textContent = hud.bonusSlotActive ? t('BONUS_ACTIVE') : t('BONUS_SLOT_AD');
       btnBonusAd.disabled = hud.bonusSlotActive || hud.adBusy;
       btnLifeAd.disabled = hud.lives >= MAX_LIVES || hud.adBusy;
@@ -357,7 +424,13 @@ function bootstrap(): void {
     }
 
     if (hud.phase === 'STAGE_CLEAR') {
-      clearHeading.textContent = hud.stage === 9 ? `👑 ${t('BOSS_DEFEATED')}` : t('STAGE_CLEAR');
+      clearHeading.textContent =
+        hud.gameMode === 'CAMPAIGN'
+          ? `🌀 ${t('CHAPTER_CLEAR')}`
+          : hud.stage === 9
+            ? `👑 ${t('BOSS_DEFEATED')}`
+            : t('STAGE_CLEAR');
+      btnNextStage.textContent = hud.gameMode === 'CAMPAIGN' ? t('NEXT_CHAPTER') : t('NEXT_STAGE');
       if (hud.worldJustUnlocked) {
         unlockBanner.textContent = `🎉 ${t('WORLD_UNLOCKED', { name: t(`WORLD_${hud.worldJustUnlocked}`) })}`;
         unlockBanner.classList.remove('hidden');
@@ -493,6 +566,11 @@ function bootstrap(): void {
     if (!engine.retryCurrentStage()) overlayNoLives.classList.remove('hidden');
   });
 
+  modeGroup.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-mode]');
+    if (btn?.dataset.mode) engine.setGameMode(btn.dataset.mode as GameMode);
+  });
+
   [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
     grp.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-ctrl]');
@@ -500,96 +578,138 @@ function bootstrap(): void {
     });
   });
 
-  // ==================== KEYBOARD + TOUCH CONTROLS ====================
-  const pressedKeys = new Set<string>();
-  let joyX = 0;
-  let joyY = 0;
+  // ==================== CRISP 4-WAY KEYBOARD (LIFO STACK) + D-PAD ====================
+  type DirKey = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
+  const dirStack: DirKey[] = [];
+  let dpadDir: DirKey | null = null;
+
+  const dirToVec = (d: DirKey | null): [number, number] => {
+    if (d === 'LEFT') return [-1, 0];
+    if (d === 'RIGHT') return [1, 0];
+    if (d === 'UP') return [0, -1];
+    if (d === 'DOWN') return [0, 1];
+    return [0, 0];
+  };
 
   const recomputeMoveInput = (): void => {
+    // Most recently pressed direction key wins (smooth Bomberman-style corner rolling!)
+    const activeDir = dirStack.length > 0 ? dirStack[dirStack.length - 1] : dpadDir;
+    const [vx, vy] = dirToVec(activeDir);
+    engine.setMoveInput(vx, vy);
+  };
+
+  const resolveKeyDir = (e: KeyboardEvent): DirKey | null => {
     const allowArrows = activeControlScheme === 'BOTH' || activeControlScheme === 'ARROWS';
     const allowWasd = activeControlScheme === 'BOTH' || activeControlScheme === 'WASD';
+    const k = e.key.toLowerCase();
 
-    let kx = 0;
-    let ky = 0;
-    if ((allowArrows && pressedKeys.has('ArrowLeft')) || (allowWasd && pressedKeys.has('KeyA'))) kx -= 1;
-    if ((allowArrows && pressedKeys.has('ArrowRight')) || (allowWasd && pressedKeys.has('KeyD'))) kx += 1;
-    if ((allowArrows && pressedKeys.has('ArrowUp')) || (allowWasd && pressedKeys.has('KeyW'))) ky -= 1;
-    if ((allowArrows && pressedKeys.has('ArrowDown')) || (allowWasd && pressedKeys.has('KeyS'))) ky += 1;
-
-    if (kx !== 0 || ky !== 0) engine.setMoveInput(kx, ky);
-    else engine.setMoveInput(joyX, joyY);
+    if (allowArrows) {
+      if (e.code === 'ArrowUp') return 'UP';
+      if (e.code === 'ArrowDown') return 'DOWN';
+      if (e.code === 'ArrowLeft') return 'LEFT';
+      if (e.code === 'ArrowRight') return 'RIGHT';
+    }
+    if (allowWasd) {
+      if (e.code === 'KeyW' || k === 'w') return 'UP';
+      if (e.code === 'KeyS' || k === 's') return 'DOWN';
+      if (e.code === 'KeyA' || k === 'a') return 'LEFT';
+      if (e.code === 'KeyD' || k === 'd') return 'RIGHT';
+    }
+    return null;
   };
 
   window.addEventListener('keydown', (e) => {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     if (e.code === 'Space' || e.code === 'Enter') {
-      engine.triggerPlayerBomb();
+      if (!e.repeat) engine.triggerPlayerBomb();
       return;
     }
     if (e.code === 'KeyP' || e.code === 'Escape') {
-      engine.togglePause();
+      if (!e.repeat) engine.togglePause();
       return;
     }
-    pressedKeys.add(e.code);
-    recomputeMoveInput();
+    const d = resolveKeyDir(e);
+    if (d) {
+      e.preventDefault();
+      if (!dirStack.includes(d)) {
+        dirStack.push(d);
+        recomputeMoveInput();
+      }
+    }
   });
 
   window.addEventListener('keyup', (e) => {
-    pressedKeys.delete(e.code);
-    recomputeMoveInput();
+    const d = resolveKeyDir(e);
+    if (d) {
+      const idx = dirStack.indexOf(d);
+      if (idx !== -1) {
+        dirStack.splice(idx, 1);
+        recomputeMoveInput();
+      }
+    }
   });
+
+  const setDpadVisual = (d: DirKey | null): void => {
+    dpadUp.classList.toggle('active', d === 'UP');
+    dpadDown.classList.toggle('active', d === 'DOWN');
+    dpadLeft.classList.toggle('active', d === 'LEFT');
+    dpadRight.classList.toggle('active', d === 'RIGHT');
+  };
 
   window.addEventListener('blur', () => {
-    pressedKeys.clear();
-    joyX = 0;
-    joyY = 0;
-    joystickKnob.style.transform = 'translate(0px, 0px)';
+    dirStack.length = 0;
+    dpadDir = null;
+    setDpadVisual(null);
     recomputeMoveInput();
   });
 
-  let joyPointerId: number | null = null;
-  const updateJoystick = (clientX: number, clientY: number): void => {
-    const rect = joystickZone.getBoundingClientRect();
+  // Tactile 4-Way Arcade D-Pad (supports both tap and smooth thumb-slide across directions!)
+  let dpadPointerId: number | null = null;
+  const updateDpadFromPoint = (clientX: number, clientY: number): void => {
+    const rect = dpadZone.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const maxR = rect.width * 0.36;
     const dx = clientX - cx;
     const dy = clientY - cy;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(dist, maxR);
-    const ang = Math.atan2(dy, dx);
-    const nx = dist > 2 ? Math.cos(ang) * clamped : 0;
-    const ny = dist > 2 ? Math.sin(ang) * clamped : 0;
-    joystickKnob.style.transform = `translate(${nx}px, ${ny}px)`;
-    joyX = nx / maxR;
-    joyY = ny / maxR;
+
+    let next: DirKey | null = null;
+    if (Math.hypot(dx, dy) > 14) {
+      if (Math.abs(dx) > Math.abs(dy)) {
+        next = dx < 0 ? 'LEFT' : 'RIGHT';
+      } else {
+        next = dy < 0 ? 'UP' : 'DOWN';
+      }
+    }
+    if (next !== dpadDir) {
+      dpadDir = next;
+      setDpadVisual(dpadDir);
+      recomputeMoveInput();
+    }
+  };
+
+  dpadZone.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    dpadPointerId = e.pointerId;
+    dpadZone.setPointerCapture(e.pointerId);
+    updateDpadFromPoint(e.clientX, e.clientY);
+  });
+
+  dpadZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== dpadPointerId) return;
+    e.preventDefault();
+    updateDpadFromPoint(e.clientX, e.clientY);
+  });
+
+  const releaseDpad = (e: PointerEvent): void => {
+    if (e.pointerId !== dpadPointerId) return;
+    dpadPointerId = null;
+    dpadDir = null;
+    setDpadVisual(null);
     recomputeMoveInput();
   };
 
-  joystickZone.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    joyPointerId = e.pointerId;
-    joystickZone.setPointerCapture(e.pointerId);
-    updateJoystick(e.clientX, e.clientY);
-  });
-
-  joystickZone.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== joyPointerId) return;
-    e.preventDefault();
-    updateJoystick(e.clientX, e.clientY);
-  });
-
-  const releaseJoystick = (e: PointerEvent): void => {
-    if (e.pointerId !== joyPointerId) return;
-    joyPointerId = null;
-    joyX = 0;
-    joyY = 0;
-    joystickKnob.style.transform = 'translate(0px, 0px)';
-    recomputeMoveInput();
-  };
-
-  joystickZone.addEventListener('pointerup', releaseJoystick);
-  joystickZone.addEventListener('pointercancel', releaseJoystick);
+  dpadZone.addEventListener('pointerup', releaseDpad);
+  dpadZone.addEventListener('pointercancel', releaseDpad);
 
   btnBomb.addEventListener('pointerdown', (e) => {
     e.preventDefault();

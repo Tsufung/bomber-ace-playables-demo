@@ -1,4 +1,4 @@
-import type { ControlScheme } from '../sdk/sdkManager';
+import type { ControlScheme, GameMode } from '../sdk/sdkManager';
 
 export type ActiveMapTheme = 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER' | 'CRYPT' | 'SKY';
 
@@ -110,6 +110,8 @@ export const enum TileType {
   EMPTY = 0,
   SOLID = 1,
   CRATE = 2,
+  WATER = 3, // Natural Water stream: walkable but slows movement!
+  TALL_GRASS = 4, // Natural Earth foliage: walkable soft turf!
 }
 
 export type PowerUpKind = 'BOMB' | 'FLAME' | 'SPEED' | 'SHIELD' | 'GOLD';
@@ -248,11 +250,22 @@ export interface BoostPad {
   dirY: number;
 }
 
+export interface BlackHoleExit {
+  col: number;
+  row: number;
+  unlocked: boolean;
+}
+
 export interface HudState {
   phase: GamePhase;
+  gameMode: GameMode;
   world: number;
   stage: number;
   unlockedWorlds: number;
+  campaignChapter: number;
+  unlockedChapters: number;
+  blackHoleUnlocked: boolean;
+  storyBannerText: string;
   score: number;
   highScore: number;
   coins: number;

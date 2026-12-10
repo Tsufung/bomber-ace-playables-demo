@@ -12,6 +12,7 @@ export type RewardPlacement =
   | 'unlock_skin'
   | 'unlock_bomb';
 export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
+export type GameMode = 'RANKED' | 'CAMPAIGN';
 
 export interface RunRecord {
   score: number;
@@ -26,6 +27,9 @@ export interface PlayerSaveData {
   currentWorld: number;
   currentStage: number;
   unlockedWorlds: number; // 1..6
+  campaignChapter: number; // 1..6
+  unlockedChapters: number; // 1..6
+  gameMode: GameMode;
   coins: number;
   lives: number; // 0..5
   lastLifeTs: number;
@@ -44,6 +48,9 @@ export const DEFAULT_SAVE_DATA: PlayerSaveData = {
   currentWorld: 1,
   currentStage: 1,
   unlockedWorlds: 1,
+  campaignChapter: 1,
+  unlockedChapters: 1,
+  gameMode: 'RANKED',
   coins: 0,
   lives: 5,
   lastLifeTs: 0,
@@ -232,6 +239,15 @@ export class YTGameSDKManager {
           typeof parsed.selectedBombStyle === 'number' && unlockedBombStyles.includes(parsed.selectedBombStyle)
             ? parsed.selectedBombStyle
             : 0;
+        const unlockedChapters =
+          typeof parsed.unlockedChapters === 'number'
+            ? Math.min(6, Math.max(1, Math.floor(parsed.unlockedChapters)))
+            : 1;
+        const campaignChapter =
+          typeof parsed.campaignChapter === 'number'
+            ? Math.min(unlockedChapters, Math.max(1, Math.floor(parsed.campaignChapter)))
+            : 1;
+        const gameMode: GameMode = parsed.gameMode === 'CAMPAIGN' ? 'CAMPAIGN' : 'RANKED';
         return {
           ...DEFAULT_SAVE_DATA,
           ...parsed,
@@ -239,6 +255,9 @@ export class YTGameSDKManager {
           unlockedWorlds,
           currentWorld,
           currentStage,
+          unlockedChapters,
+          campaignChapter,
+          gameMode,
           lives,
           selectedBombStyle,
           unlockedBombStyles,

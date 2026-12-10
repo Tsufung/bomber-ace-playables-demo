@@ -1,11 +1,12 @@
 import { SoundEngine } from '../audio/soundEngine';
 import { t } from '../i18n/strings';
-import { ControlScheme, DEFAULT_SAVE_DATA, PlayerSaveData, YTGameSDKManager } from '../sdk/sdkManager';
+import { ControlScheme, DEFAULT_SAVE_DATA, GameMode, PlayerSaveData, YTGameSDKManager } from '../sdk/sdkManager';
 import { ChibiRenderer } from './chibiRenderer';
 import {
   ActiveMapTheme,
   Actor,
   BOMB_STYLES,
+  BlackHoleExit,
   Bomb,
   BombStyleKind,
   BoostPad,
@@ -57,8 +58,10 @@ export class BomberGameEngine {
 
   private saveData: PlayerSaveData = { ...DEFAULT_SAVE_DATA };
   private phase: GamePhase = 'TITLE';
+  private gameMode: GameMode = 'RANKED';
   private world = 1;
   private stage = 1;
+  private campaignChapter = 1;
   private score = 0;
   private stageCoinsEarned = 0;
   private doubleCoinsClaimed = false;
@@ -78,6 +81,11 @@ export class BomberGameEngine {
   private lavaVents: LavaVent[] = [];
   private portals: PortalPad[] = [];
   private boostPads: BoostPad[] = [];
+  private blackHole: BlackHoleExit | null = null;
+  private cameraX = 1.5;
+  private cameraY = 1.5;
+  private storyBannerTimer = 0;
+  private storyBannerText = '';
   private activeMap: ActiveMapTheme = 'MEADOW';
 
   private nextEntityId = 1;
@@ -149,9 +157,11 @@ export class BomberGameEngine {
 
     this.saveData = await this.sdk.loadData();
     this.regenPassiveLives();
+    this.gameMode = this.saveData.gameMode;
     this.world = this.saveData.currentWorld;
     this.stage = this.saveData.currentStage;
-    this.setupStage(this.world, this.stage, false);
+    this.campaignChapter = this.saveData.campaignChapter;
+    this.setupActiveLevel(false);
     this.applySelectedSkinToPlayer();
     this.resize();
 
@@ -203,7 +213,8 @@ export class BomberGameEngine {
     this.canvas.style.height = `${this.viewH}px`;
 
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.renderer.computeLayout(this.viewW, this.viewH, this.isPortrait, this.cols, this.rows);
+    const useCam = this.gameMode === 'CAMPAIGN';
+    this.renderer.computeLayout(this.viewW, this.viewH, this.isPortrait, this.cols, this.rows, useCam);
 
     document.body.classList.toggle('layout-portrait', this.isPortrait);
     document.body.classList.toggle('layout-landscape', !this.isPortrait);
@@ -253,8 +264,34 @@ export class BomberGameEngine {
     this.sound.setPaused(this.systemPaused);
     this.phase = 'TITLE';
     this.regenPassiveLives();
-    this.setupStage(this.world, this.stage, false);
+    this.setupActiveLevel(false);
     this.resize();
+    this.emitHud();
+  }
+
+  public setGameMode(mode: GameMode): void {
+    if (this.gameMode === mode) return;
+    this.gameMode = mode;
+    this.saveData.gameMode = mode;
+    this.sound.playClick();
+    void this.sdk.saveData(this.saveData);
+    if (this.phase === 'TITLE') {
+      this.setupActiveLevel(false);
+      this.resize();
+    }
+    this.emitHud();
+  }
+
+  public selectChapter(chapterNum: number): void {
+    if (chapterNum < 1 || chapterNum > this.saveData.unlockedChapters) return;
+    this.campaignChapter = chapterNum;
+    this.saveData.campaignChapter = chapterNum;
+    this.sound.playClick();
+    void this.sdk.saveData(this.saveData);
+    if (this.phase === 'TITLE') {
+      this.setupActiveLevel(false);
+      this.resize();
+    }
     this.emitHud();
   }
 
@@ -267,10 +304,18 @@ export class BomberGameEngine {
     this.sound.playClick();
     void this.sdk.saveData(this.saveData);
     if (this.phase === 'TITLE') {
-      this.setupStage(this.world, this.stage, false);
+      this.setupActiveLevel(false);
       this.resize();
     }
     this.emitHud();
+  }
+
+  private setupActiveLevel(applyBonus: boolean): void {
+    if (this.gameMode === 'CAMPAIGN') {
+      this.setupStoryChapter(this.campaignChapter, applyBonus);
+    } else {
+      this.setupStage(this.world, this.stage, applyBonus);
+    }
   }
 
   public startCampaignStage(): boolean {
@@ -282,13 +327,13 @@ export class BomberGameEngine {
     this.sound.playClick();
     this.userPaused = false;
     this.sound.setPaused(this.systemPaused);
-    if (this.stage === 1 && this.world === 1) {
+    if (this.gameMode === 'RANKED' && this.stage === 1 && this.world === 1) {
       this.tutorialStep = 0;
       this.playerMovedDist = 0;
     } else {
       this.tutorialStep = 2;
     }
-    this.setupStage(this.world, this.stage, true);
+    this.setupActiveLevel(true);
     this.resize();
     this.phase = 'PLAYING';
     this.lastFrameMs = performance.now();
@@ -305,7 +350,7 @@ export class BomberGameEngine {
     this.sound.playClick();
     this.userPaused = false;
     this.sound.setPaused(this.systemPaused);
-    this.setupStage(this.world, this.stage, true);
+    this.setupActiveLevel(true);
     this.resize();
     this.phase = 'PLAYING';
     this.lastFrameMs = performance.now();
@@ -321,25 +366,29 @@ export class BomberGameEngine {
     await this.sdk.maybeShowInterstitialAd();
     this.adBusy = false;
 
-    if (this.stage < 10) {
-      this.stage += 1;
+    if (this.gameMode === 'CAMPAIGN') {
+      this.campaignChapter = this.campaignChapter < 6 ? this.campaignChapter + 1 : 1;
+      this.saveData.campaignChapter = this.campaignChapter;
     } else {
-      this.world = Math.min(WORLD_THEMES.length, this.world + 1);
-      this.stage = 1;
-    }
-
-    this.saveData.currentWorld = this.world;
-    this.saveData.currentStage = this.stage;
-    if (
-      this.world > this.saveData.bestWorld ||
-      (this.world === this.saveData.bestWorld && this.stage > this.saveData.bestStage)
-    ) {
-      this.saveData.bestWorld = this.world;
-      this.saveData.bestStage = this.stage;
+      if (this.stage < 10) {
+        this.stage += 1;
+      } else {
+        this.world = Math.min(WORLD_THEMES.length, this.world + 1);
+        this.stage = 1;
+      }
+      this.saveData.currentWorld = this.world;
+      this.saveData.currentStage = this.stage;
+      if (
+        this.world > this.saveData.bestWorld ||
+        (this.world === this.saveData.bestWorld && this.stage > this.saveData.bestStage)
+      ) {
+        this.saveData.bestWorld = this.world;
+        this.saveData.bestStage = this.stage;
+      }
     }
     void this.sdk.saveData(this.saveData);
 
-    this.setupStage(this.world, this.stage, true);
+    this.setupActiveLevel(true);
     this.resize();
     this.phase = 'PLAYING';
     this.lastFrameMs = performance.now();
@@ -605,7 +654,250 @@ export class BomberGameEngine {
     return result;
   }
 
+  private isWalkableTile(tile: TileType | undefined): boolean {
+    return tile === TileType.EMPTY || tile === TileType.WATER || tile === TileType.TALL_GRASS;
+  }
+
+  private setupStoryChapter(chapterNum: number, applyBonus: boolean): void {
+    const cols = 17;
+    const rows = 13;
+    this.cols = cols;
+    this.rows = rows;
+    this.activeMap = WORLD_THEMES[(chapterNum - 1) % WORLD_THEMES.length];
+
+    this.grid = [];
+    this.actors = [];
+    this.bombs = [];
+    this.flames = [];
+    this.powerUps = [];
+    this.particles = [];
+    this.popups = [];
+    this.lavaVents = [];
+    this.portals = [];
+    this.boostPads = [];
+    this.blackHole = { col: cols - 2, row: rows - 2, unlocked: false };
+    this.cameraX = 1.5;
+    this.cameraY = 1.5;
+    this.storyBannerText = `${t(`STORY_TITLE_${chapterNum}`)}: ${t(`STORY_DESC_${chapterNum}`)}`;
+    this.storyBannerTimer = 6.5;
+
+    const tuning = this.getAutoTuning();
+    this.timeRemaining = 180;
+    this.suddenDeath = false;
+    this.suddenDeathTimer = 0;
+    this.suddenDeathPath = this.buildSpiralPath();
+    this.suddenDeathIdx = 0;
+    this.reviveUsed = false;
+    this.doubleCoinsClaimed = false;
+    this.stageCoinsEarned = 0;
+    this.worldJustUnlocked = null;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+
+    // 1. Open exploration arena with Stone pillars + 5 Natural Elements
+    for (let r = 0; r < rows; r++) {
+      const row: TileType[] = [];
+      for (let c = 0; c < cols; c++) {
+        const isBorder = r === 0 || r === rows - 1 || c === 0 || c === cols - 1;
+        const isPillar = r % 2 === 0 && c % 2 === 0 && !((c === 8 || r === 6) && (c + r) % 4 === 0);
+        if (isBorder || isPillar) row.push(TileType.SOLID);
+        else row.push(TileType.EMPTY);
+      }
+      this.grid.push(row);
+    }
+
+    // Natural WATER stream winding across the middle (walkable, slows speed!)
+    const riverCols = chapterNum % 2 === 1 ? [7, 8, 9] : [5, 11];
+    for (const rc of riverCols) {
+      for (let r = 2; r < rows - 2; r++) {
+        if (this.grid[r][rc] === TileType.EMPTY && r !== 6) {
+          this.grid[r][rc] = TileType.WATER;
+        }
+      }
+    }
+
+    // Natural EARTH tall-grass patches scattered around the open realm
+    for (let r = 1; r < rows - 1; r++) {
+      for (let c = 1; c < cols - 1; c++) {
+        if (this.grid[r][c] === TileType.EMPTY && (c * 5 + r * 7) % 11 === 0) {
+          this.grid[r][c] = TileType.TALL_GRASS;
+        }
+      }
+    }
+
+    // Spawns: Player at (1,1), Black Hole at (cols-2, rows-2), 3..7 guardians (Ch.6 has Final Boss!)
+    const guardCount = chapterNum === 6 ? 5 : Math.min(7, 2 + chapterNum);
+    const guardSpawns = this.generateSpawnSlots(cols, rows, guardCount);
+
+    const safeKeys = new Set<string>([`${cols - 2},${rows - 2}`, `${cols - 3},${rows - 2}`, `${cols - 2},${rows - 3}`]);
+    for (const [sc, sr] of [[1, 1] as [number, number], ...guardSpawns]) {
+      safeKeys.add(`${sc},${sr}`);
+      for (const [dc, dr] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nc = sc + dc;
+        const nr = sr + dr;
+        if (this.isWalkableTile(this.grid[nr]?.[nc])) safeKeys.add(`${nc},${nr}`);
+      }
+    }
+
+    // Natural FIRE (Lava Vents) in Ch. 3, 5, 6
+    if (chapterNum === 3 || chapterNum === 5 || chapterNum === 6) {
+      for (const [vc, vr] of [
+        [5, 3],
+        [11, 3],
+        [5, 9],
+        [11, 9],
+      ]) {
+        if (this.isWalkableTile(this.grid[vr]?.[vc])) {
+          this.grid[vr][vc] = TileType.EMPTY;
+          safeKeys.add(`${vc},${vr}`);
+          this.lavaVents.push({
+            col: vc,
+            row: vr,
+            timer: 2.5 + Math.random() * 2,
+            warnDuration: 1.5,
+            eruptDuration: 0.65,
+            erupting: false,
+          });
+        }
+      }
+    }
+
+    // Natural WIND (Air Boost Pads) & Warp Portals in Ch. 2, 4, 6
+    if (chapterNum === 2 || chapterNum === 4 || chapterNum === 6) {
+      const pads: BoostPad[] = [
+        { col: 3, row: 5, dirX: 1, dirY: 0 },
+        { col: 13, row: 7, dirX: -1, dirY: 0 },
+        { col: 9, row: 1, dirX: 0, dirY: 1 },
+        { col: 7, row: rows - 2, dirX: 0, dirY: -1 },
+      ];
+      for (const pad of pads) {
+        if (this.isWalkableTile(this.grid[pad.row]?.[pad.col])) {
+          this.grid[pad.row][pad.col] = TileType.EMPTY;
+          safeKeys.add(`${pad.col},${pad.row}`);
+          this.boostPads.push(pad);
+        }
+      }
+      this.grid[3][13] = TileType.EMPTY;
+      this.grid[9][3] = TileType.EMPTY;
+      safeKeys.add('13,3');
+      safeKeys.add('3,9');
+      this.portals.push(
+        { col: 13, row: 3, pairCol: 3, pairRow: 9, color: '#22d3ee' },
+        { col: 3, row: 9, pairCol: 13, pairRow: 3, color: '#facc15' }
+      );
+    }
+
+    // Crates hiding power-ups & gold along exploration routes
+    for (let r = 1; r < rows - 1; r++) {
+      for (let c = 1; c < cols - 1; c++) {
+        if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`)) {
+          if (Math.random() < 0.42) this.grid[r][c] = TileType.CRATE;
+        }
+      }
+    }
+
+    // Spawn Player
+    const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
+    const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
+    const extraBomb = applyBonus && this.bonusSlotActive ? 1 : 0;
+    const extraFlame = applyBonus && this.bonusSlotActive ? 1 : 0;
+    if (applyBonus && this.bonusSlotActive) this.bonusSlotActive = false;
+
+    this.actors.push({
+      id: this.nextEntityId++,
+      isPlayer: true,
+      isBoss: false,
+      hp: 1,
+      maxHp: 1,
+      skinStyle: skin.style,
+      bombStyle: bombSpec.kind,
+      x: 1.5,
+      y: 1.5,
+      vx: 0,
+      vy: 0,
+      facingX: 0,
+      facingY: 1,
+      renderFacingX: 0,
+      renderFacingY: 1,
+      squashX: 1,
+      squashY: 1,
+      hopZ: 0,
+      scarfPhase: 0,
+      dustTimer: 0,
+      portalCooldown: 0,
+      speed: 3.9,
+      maxBombs: 1 + extraBomb,
+      activeBombs: 0,
+      flameRange: Math.min(MAX_FLAME_RANGE, 2 + extraFlame),
+      hasShield: false,
+      invulnTimer: 1.6,
+      walkPhase: 0,
+      blinkTimer: 2.2,
+      alive: true,
+      helmetColor: skin.helmet,
+      suitColor: skin.suit,
+      accentColor: skin.accent,
+      aiDecisionTimer: 0,
+      aiTargetDirX: 0,
+      aiTargetDirY: 0,
+    });
+
+    // Spawn Guardians (Ch. 6 has the Shadow Bomb King Boss!)
+    for (let i = 0; i < guardSpawns.length; i++) {
+      const [sc, sr] = guardSpawns[i];
+      const isBoss = (chapterNum === 6 || chapterNum === 3) && i === 0;
+      const pal = RIVAL_PALETTES[(i + chapterNum - 1) % RIVAL_PALETTES.length];
+      const bossHp = chapterNum === 6 ? 8 : 5;
+      this.actors.push({
+        id: this.nextEntityId++,
+        isPlayer: false,
+        isBoss,
+        hp: isBoss ? bossHp : 1,
+        maxHp: isBoss ? bossHp : 1,
+        skinStyle: isBoss ? 'SAMURAI' : pal.style,
+        bombStyle: isBoss ? 'GALAXY' : pal.bomb,
+        x: sc + 0.5,
+        y: sr + 0.5,
+        vx: 0,
+        vy: 0,
+        facingX: 0,
+        facingY: 1,
+        renderFacingX: 0,
+        renderFacingY: 1,
+        squashX: 1,
+        squashY: 1,
+        hopZ: 0,
+        scarfPhase: Math.random() * 6,
+        dustTimer: 0,
+        portalCooldown: 0,
+        speed: Math.min(3.75, (2.75 + chapterNum * 0.14) * (isBoss ? 1.06 : 1)),
+        maxBombs: isBoss ? 3 : 2,
+        activeBombs: 0,
+        flameRange: Math.min(MAX_FLAME_RANGE, isBoss ? 3 : 2),
+        hasShield: false,
+        invulnTimer: 0.9,
+        walkPhase: Math.random() * 6,
+        blinkTimer: 1 + Math.random() * 3,
+        alive: true,
+        helmetColor: isBoss ? '#581c87' : pal.helmet,
+        suitColor: isBoss ? '#7e22ce' : pal.suit,
+        accentColor: isBoss ? '#facc15' : pal.accent,
+        aiDecisionTimer: 0.1 + Math.random() * tuning.reactionInterval,
+        aiTargetDirX: 0,
+        aiTargetDirY: 0,
+      });
+    }
+  }
+
   private setupStage(worldNum: number, stageNum: number, applyBonus: boolean): void {
+    this.blackHole = null;
+    this.storyBannerText = '';
+    this.storyBannerTimer = 0;
     const [cols, rows] = this.computeGridSize(stageNum);
     this.cols = cols;
     this.rows = rows;
@@ -956,6 +1248,23 @@ export class BomberGameEngine {
     this.checkFlameHits();
     this.updateParticlesAndPopups(dt);
 
+    // Story Banner fade timer
+    if (this.storyBannerTimer > 0) {
+      this.storyBannerTimer = Math.max(0, this.storyBannerTimer - dt);
+      if (this.storyBannerTimer === 0) {
+        this.storyBannerText = '';
+        this.emitHud();
+      }
+    }
+
+    // Smooth camera follow around player in open Story Campaign maps
+    const activePlayer = this.actors.find((a) => a.isPlayer && a.alive);
+    if (activePlayer) {
+      const camBlend = 1 - Math.exp(-8 * dt);
+      this.cameraX += (activePlayer.x - this.cameraX) * camBlend;
+      this.cameraY += (activePlayer.y - this.cameraY) * camBlend;
+    }
+
     const player = this.actors.find((a) => a.isPlayer);
     const rivalsAlive = this.actors.filter((a) => !a.isPlayer && a.alive).length;
 
@@ -963,7 +1272,25 @@ export class BomberGameEngine {
       this.handlePlayerKnockedOut();
       return;
     }
-    if (rivalsAlive === 0) {
+
+    if (this.gameMode === 'CAMPAIGN' && this.blackHole) {
+      // Unseal Black Hole as soon as all guardians are defeated!
+      if (rivalsAlive === 0 && !this.blackHole.unlocked) {
+        this.blackHole.unlocked = true;
+        this.sound.playStageClear();
+        this.spawnBurst(this.blackHole.col + 0.5, this.blackHole.row + 0.5, '#facc15', 22);
+        this.spawnPopup(player.x, player.y - 0.7, t('BLACK_HOLE_OPEN'), '#fde047');
+        this.emitHud();
+      }
+      // Step into unlocked Black Hole to warp to the next Elemental Realm!
+      if (this.blackHole.unlocked) {
+        const bhDist = Math.hypot(player.x - (this.blackHole.col + 0.5), player.y - (this.blackHole.row + 0.5));
+        if (bhDist < 0.55) {
+          this.handleStageClear();
+          return;
+        }
+      }
+    } else if (rivalsAlive === 0) {
       this.handleStageClear();
       return;
     }
@@ -991,9 +1318,14 @@ export class BomberGameEngine {
       actor.facingY = my;
     }
 
-    const targetVx = mx * actor.speed;
-    const targetVy = my * actor.speed;
-    const grip = this.activeMap === 'ICE' ? tuning.iceGrip : 18;
+    // Natural WATER tile slows walking speed smoothly!
+    const curTile = this.grid[Math.floor(actor.y)]?.[Math.floor(actor.x)];
+    const waterMul = curTile === TileType.WATER ? 0.62 : 1;
+    const effSpeed = actor.speed * waterMul;
+
+    const targetVx = mx * effSpeed;
+    const targetVy = my * effSpeed;
+    const grip = this.activeMap === 'ICE' ? tuning.iceGrip : 22;
     const blend = 1 - Math.exp(-grip * dt);
     actor.vx += (targetVx - actor.vx) * blend;
     actor.vy += (targetVy - actor.vy) * blend;
@@ -1013,13 +1345,14 @@ export class BomberGameEngine {
       if (!this.collidesAt(actor, nextX, actor.y)) {
         actor.x = nextX;
       } else {
+        // Generous arcade corner auto-glide so turning into alleys feels effortless!
         const targetY = Math.floor(actor.y) + 0.5;
         const diffY = targetY - actor.y;
-        if (Math.abs(diffY) > 0.02 && Math.abs(diffY) < 0.46) {
-          const slide = Math.sign(diffY) * Math.min(Math.abs(diffY), actor.speed * dt * 0.95);
+        if (Math.abs(diffY) > 0.015 && Math.abs(diffY) < 0.49) {
+          const slide = Math.sign(diffY) * Math.min(Math.abs(diffY), effSpeed * dt * 1.25);
           if (!this.collidesAt(actor, actor.x, actor.y + slide)) actor.y += slide;
         } else {
-          actor.vx *= 0.25;
+          actor.vx *= 0.2;
         }
       }
     }
@@ -1031,11 +1364,11 @@ export class BomberGameEngine {
       } else {
         const targetX = Math.floor(actor.x) + 0.5;
         const diffX = targetX - actor.x;
-        if (Math.abs(diffX) > 0.02 && Math.abs(diffX) < 0.46) {
-          const slide = Math.sign(diffX) * Math.min(Math.abs(diffX), actor.speed * dt * 0.95);
+        if (Math.abs(diffX) > 0.015 && Math.abs(diffX) < 0.49) {
+          const slide = Math.sign(diffX) * Math.min(Math.abs(diffX), effSpeed * dt * 1.25);
           if (!this.collidesAt(actor, actor.x + slide, actor.y)) actor.x += slide;
         } else {
-          actor.vy *= 0.25;
+          actor.vy *= 0.2;
         }
       }
     }
@@ -1114,7 +1447,7 @@ export class BomberGameEngine {
   }
 
   private collidesAt(actor: Actor, cx: number, cy: number): boolean {
-    const r = 0.34;
+    const r = 0.29; // Slim arcade hitbox for silky corridor turning!
     const minC = Math.floor(cx - r);
     const maxC = Math.floor(cx + r);
     const minR = Math.floor(cy - r);
@@ -1123,7 +1456,7 @@ export class BomberGameEngine {
     for (let row = minR; row <= maxR; row++) {
       for (let col = minC; col <= maxC; col++) {
         if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) return true;
-        if (this.grid[row][col] !== TileType.EMPTY) return true;
+        if (!this.isWalkableTile(this.grid[row][col])) return true;
 
         const bomb = this.bombs.find((b) => b.col === col && b.row === row);
         if (bomb && !(bomb.ownerId === actor.id && bomb.passableByOwner)) return true;
@@ -1136,7 +1469,7 @@ export class BomberGameEngine {
     if (actor.activeBombs >= actor.maxBombs) return false;
     const col = Math.floor(actor.x);
     const row = Math.floor(actor.y);
-    if (this.grid[row]?.[col] !== TileType.EMPTY) return false;
+    if (!this.isWalkableTile(this.grid[row]?.[col])) return false;
     if (this.bombs.some((b) => b.col === col && b.row === row)) return false;
 
     actor.activeBombs += 1;
@@ -1375,7 +1708,7 @@ export class BomberGameEngine {
 
   private isTileWalkableForBot(c: number, r: number): boolean {
     if (r < 1 || r >= this.rows - 1 || c < 1 || c >= this.cols - 1) return false;
-    if (this.grid[r][c] !== TileType.EMPTY) return false;
+    if (!this.isWalkableTile(this.grid[r][c])) return false;
     return !this.bombs.some((b) => b.col === c && b.row === r);
   }
 
@@ -1639,8 +1972,12 @@ export class BomberGameEngine {
     const timeBonus = Math.floor(this.timeRemaining) * 5;
     this.addScore(400 + timeBonus);
 
-    // Stage 9 Boss Defeated -> Unlock Next World immediately!
-    if (this.stage === 9 && this.world < WORLD_THEMES.length && this.saveData.unlockedWorlds <= this.world) {
+    if (this.gameMode === 'CAMPAIGN') {
+      if (this.campaignChapter < 6 && this.saveData.unlockedChapters <= this.campaignChapter) {
+        this.saveData.unlockedChapters = this.campaignChapter + 1;
+        this.worldJustUnlocked = this.campaignChapter + 1;
+      }
+    } else if (this.stage === 9 && this.world < WORLD_THEMES.length && this.saveData.unlockedWorlds <= this.world) {
       this.saveData.unlockedWorlds = this.world + 1;
       this.worldJustUnlocked = this.world + 1;
     }
@@ -1712,6 +2049,10 @@ export class BomberGameEngine {
       lavaVents: this.lavaVents,
       portals: this.portals,
       boostPads: this.boostPads,
+      blackHole: this.blackHole,
+      useCamera: this.gameMode === 'CAMPAIGN',
+      cameraX: this.cameraX,
+      cameraY: this.cameraY,
       activeMap: this.activeMap,
       time: this.time,
       tutorialStep: this.phase === 'PLAYING' ? this.tutorialStep : 2,
@@ -1726,9 +2067,14 @@ export class BomberGameEngine {
     const rivalsLeft = this.actors.filter((a) => !a.isPlayer && a.alive).length;
     this.onHudChange({
       phase: this.phase,
+      gameMode: this.gameMode,
       world: this.world,
       stage: this.stage,
       unlockedWorlds: this.saveData.unlockedWorlds,
+      campaignChapter: this.campaignChapter,
+      unlockedChapters: this.saveData.unlockedChapters,
+      blackHoleUnlocked: this.blackHole?.unlocked ?? false,
+      storyBannerText: this.storyBannerText,
       score: this.score,
       highScore: this.saveData.highScore,
       coins: this.saveData.coins,

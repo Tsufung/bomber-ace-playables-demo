@@ -3,6 +3,7 @@ import {
   ActiveMapTheme,
   Actor,
   BOMB_STYLES,
+  BlackHoleExit,
   Bomb,
   BoostPad,
   FlameCell,
@@ -27,6 +28,10 @@ export interface RenderContextState {
   lavaVents: LavaVent[];
   portals: PortalPad[];
   boostPads: BoostPad[];
+  blackHole: BlackHoleExit | null;
+  useCamera: boolean;
+  cameraX: number;
+  cameraY: number;
   activeMap: ActiveMapTheme;
   time: number;
   tutorialStep: number;
@@ -126,22 +131,35 @@ export class ChibiRenderer {
   public tileSize = 40;
   public offsetX = 0;
   public offsetY = 0;
+  public viewClipX = 0;
+  public viewClipY = 0;
+  public viewClipW = 400;
+  public viewClipH = 400;
 
   public computeLayout(
     canvasW: number,
     canvasH: number,
     isPortrait: boolean,
     cols = 13,
-    rows = 11
+    rows = 11,
+    useCamera = false
   ): void {
-    const padTop = isPortrait ? 72 : 66;
-    const padBottom = isPortrait ? 156 : 26;
-    const padSide = isPortrait ? 10 : 120;
+    const padTop = isPortrait ? 64 : 62;
+    const padBottom = isPortrait ? 204 : 26; // Extra ergonomic room for lifted mobile D-Pad!
+    const padSide = isPortrait ? 8 : 118;
 
     const availW = Math.max(180, canvasW - padSide * 2);
     const availH = Math.max(160, canvasH - padTop - padBottom);
 
-    this.tileSize = Math.floor(Math.min(availW / cols, availH / rows));
+    this.viewClipX = padSide;
+    this.viewClipY = padTop;
+    this.viewClipW = availW;
+    this.viewClipH = availH;
+
+    const fitTile = Math.floor(Math.min(availW / cols, availH / rows));
+    // In open Story Campaign mode, zoom comfortably so mobile players see every tile crisply!
+    this.tileSize = useCamera ? Math.max(fitTile, isPortrait ? 40 : 48) : fitTile;
+
     const boardW = this.tileSize * cols;
     const boardH = this.tileSize * rows;
 
@@ -159,16 +177,45 @@ export class ChibiRenderer {
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.translate(this.offsetX + state.shakeX, this.offsetY + state.shakeY);
     const ts = this.tileSize;
     const boardW = ts * state.cols;
     const boardH = ts * state.rows;
+
+    let translateX = this.offsetX;
+    let translateY = this.offsetY;
+
+    if (state.useCamera) {
+      // Clip cleanly to play viewport & follow player smoothly
+      ctx.beginPath();
+      this.roundRect(ctx, this.viewClipX, this.viewClipY, this.viewClipW, this.viewClipH, 12);
+      ctx.clip();
+
+      const camCenterX = this.viewClipX + this.viewClipW / 2;
+      const camCenterY = this.viewClipY + this.viewClipH / 2;
+      let tx = camCenterX - state.cameraX * ts;
+      let ty = camCenterY - state.cameraY * ts;
+
+      if (boardW <= this.viewClipW) {
+        tx = this.viewClipX + (this.viewClipW - boardW) / 2;
+      } else {
+        tx = Math.min(this.viewClipX, Math.max(this.viewClipX + this.viewClipW - boardW, tx));
+      }
+      if (boardH <= this.viewClipH) {
+        ty = this.viewClipY + (this.viewClipH - boardH) / 2;
+      } else {
+        ty = Math.min(this.viewClipY, Math.max(this.viewClipY + this.viewClipH - boardH, ty));
+      }
+      translateX = Math.floor(tx);
+      translateY = Math.floor(ty);
+    }
+
+    ctx.translate(translateX + state.shakeX, translateY + state.shakeY);
 
     ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
     this.roundRect(ctx, -7, -3, boardW + 14, boardH + 14, 14);
     ctx.fill();
 
-    // 1. Floor Tiles + Biome Details + Walls + Crates
+    // 1. Floor Tiles + 5 Natural Elements (Earth, Water, Stone, Wind, Fire) + Crates
     for (let r = 0; r < state.rows; r++) {
       for (let c = 0; c < state.cols; c++) {
         const px = c * ts;
@@ -180,6 +227,10 @@ export class ChibiRenderer {
 
         if (tile === TileType.EMPTY) {
           this.drawFloorDetail(ctx, px, py, ts, c, r, state.activeMap, state.time);
+        } else if (tile === TileType.WATER) {
+          this.drawWaterTile(ctx, px, py, ts, c, r, state.time);
+        } else if (tile === TileType.TALL_GRASS) {
+          this.drawTallGrassTile(ctx, px, py, ts, c, r, state.time);
         } else if (tile === TileType.SOLID) {
           this.drawSolidBlock(ctx, px, py, ts, pal, state.activeMap);
         } else if (tile === TileType.CRATE) {
@@ -188,10 +239,11 @@ export class ChibiRenderer {
       }
     }
 
-    // 1b. Special Map Mechanics
+    // 1b. Special Map Mechanics + Story Black Hole Portal
     for (const bp of state.boostPads) this.drawBoostPad(ctx, bp, ts, state.time);
     for (const portal of state.portals) this.drawPortalPad(ctx, portal, ts, state.time);
     for (const vent of state.lavaVents) this.drawLavaVent(ctx, vent, ts, state.time);
+    if (state.blackHole) this.drawBlackHole(ctx, state.blackHole, ts, state.time);
 
     // 2. Power-Ups
     for (const pu of state.powerUps) this.drawPowerUp(ctx, pu, ts, state.time);
@@ -206,6 +258,14 @@ export class ChibiRenderer {
     const sortedActors = [...state.actors].filter((a) => a.alive).sort((a, b) => a.y - b.y);
     for (const actor of sortedActors) {
       this.drawChibiActor(ctx, actor, ts, state.time);
+    }
+
+    // 5b. Compass Arrow around Player guiding toward Unlocked Black Hole!
+    if (state.blackHole && state.blackHole.unlocked) {
+      const player = state.actors.find((a) => a.isPlayer && a.alive);
+      if (player) {
+        this.drawBlackHoleCompass(ctx, player, state.blackHole, ts, state.time);
+      }
     }
 
     // 6. Particles
@@ -290,6 +350,140 @@ export class ChibiRenderer {
       ctx.arc(px + ts * 0.5, py + ts * 0.5, ts * 0.14, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  private drawWaterTile(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    ts: number,
+    c: number,
+    r: number,
+    time: number
+  ): void {
+    // Natural Water stream (slows actors walking through!)
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(px, py, ts, ts);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
+
+    // Shimmering animated water waves
+    const waveOff = Math.sin(time * 4 + c * 1.1 + r * 0.8) * (ts * 0.08);
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.82)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px + ts * 0.18 + waveOff, py + ts * 0.35);
+    ctx.quadraticCurveTo(px + ts * 0.5 + waveOff, py + ts * 0.22, px + ts * 0.82 + waveOff, py + ts * 0.35);
+    ctx.moveTo(px + ts * 0.22 - waveOff, py + ts * 0.7);
+    ctx.quadraticCurveTo(px + ts * 0.5 - waveOff, py + ts * 0.58, px + ts * 0.78 - waveOff, py + ts * 0.7);
+    ctx.stroke();
+  }
+
+  private drawTallGrassTile(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    ts: number,
+    c: number,
+    r: number,
+    time: number
+  ): void {
+    // Natural Earth foliage patches
+    const sway = Math.sin(time * 3.2 + c + r) * 2.5;
+    ctx.fillStyle = '#15803d';
+    for (const ox of [0.22, 0.5, 0.76]) {
+      ctx.beginPath();
+      ctx.moveTo(px + ts * ox - 4, py + ts * 0.82);
+      ctx.lineTo(px + ts * ox + sway, py + ts * 0.26);
+      ctx.lineTo(px + ts * ox + 4, py + ts * 0.82);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(px + ts * 0.5 + sway * 0.6, py + ts * 0.42, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawBlackHole(ctx: CanvasRenderingContext2D, bh: BlackHoleExit, ts: number, time: number): void {
+    const cx = (bh.col + 0.5) * ts;
+    const cy = (bh.row + 0.5) * ts;
+    const r = ts * (bh.unlocked ? 0.46 : 0.38);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Outer cosmic event horizon glow
+    const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.45);
+    glow.addColorStop(0, '#020617');
+    glow.addColorStop(0.55, bh.unlocked ? 'rgba(168, 85, 247, 0.85)' : 'rgba(100, 116, 139, 0.55)');
+    glow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swirling accretion spiral rings
+    ctx.rotate(time * (bh.unlocked ? 4.5 : 1.2));
+    ctx.strokeStyle = bh.unlocked ? '#facc15' : '#94a3b8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 1.3);
+    ctx.stroke();
+
+    ctx.strokeStyle = bh.unlocked ? '#e879f9' : '#64748b';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.66, Math.PI * 0.4, Math.PI * 1.85);
+    ctx.stroke();
+
+    // Pitch-black singularity core
+    ctx.fillStyle = '#020617';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!bh.unlocked) {
+      ctx.rotate(-time * 1.2);
+      ctx.fillStyle = '#fef08a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${Math.floor(ts * 0.34)}px system-ui, sans-serif`;
+      ctx.fillText('🔒', 0, 1);
+    }
+    ctx.restore();
+  }
+
+  private drawBlackHoleCompass(
+    ctx: CanvasRenderingContext2D,
+    player: Actor,
+    bh: BlackHoleExit,
+    ts: number,
+    time: number
+  ): void {
+    const dx = bh.col + 0.5 - player.x;
+    const dy = bh.row + 0.5 - player.y;
+    if (Math.hypot(dx, dy) < 1.3) return;
+    const ang = Math.atan2(dy, dx);
+    const orbitR = ts * (0.78 + Math.sin(time * 8) * 0.08);
+    const ax = player.x * ts + Math.cos(ang) * orbitR;
+    const ay = player.y * ts + Math.sin(ang) * orbitR;
+
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(ang);
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-5, -6);
+    ctx.lineTo(-2, 0);
+    ctx.lineTo(-5, 6);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawSolidBlock(

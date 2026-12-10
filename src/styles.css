@@ -114,39 +114,55 @@ body,
   display: none;
 }
 
-.joystick-zone {
+.dpad-zone {
   position: absolute;
   left: 18px;
-  bottom: 20px;
-  width: 124px;
-  height: 124px;
-  border-radius: 50%;
-  background: rgba(15, 23, 42, 0.45);
-  border: 2.5px solid rgba(255, 255, 255, 0.32);
+  bottom: 42px;
+  width: 152px;
+  height: 152px;
   pointer-events: auto;
   touch-action: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.dpad-btn {
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 2px solid rgba(148, 163, 184, 0.45);
+  color: #f8fafc;
+  font-size: 20px;
+  font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
 }
 
-.joystick-knob {
-  width: 52px;
-  height: 52px;
+.dpad-btn.active {
+  background: linear-gradient(180deg, #60a5fa, #2563eb);
+  border-color: #fef08a;
+  color: #ffffff;
+  transform: scale(0.94);
+}
+
+.dpad-center {
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #60a5fa, #2563eb);
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-  transform: translate(0px, 0px);
+  background: rgba(30, 41, 59, 0.65);
+  border: 2px solid rgba(148, 163, 184, 0.3);
+  margin: 6px;
   pointer-events: none;
 }
 
 .bomb-action-btn {
   position: absolute;
-  right: 20px;
-  bottom: 28px;
-  width: 96px;
-  height: 96px;
+  right: 22px;
+  bottom: 54px;
+  width: 104px;
+  height: 104px;
   border-radius: 50%;
   border: 3px solid #fef08a;
   background: radial-gradient(circle at 35% 30%, #fb923c, #dc2626);
@@ -154,7 +170,7 @@ body,
   font-size: 15px;
   font-weight: 900;
   letter-spacing: 0.6px;
-  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.5);
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.55);
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;
@@ -166,7 +182,7 @@ body,
 }
 
 .bomb-action-btn .bomb-emoji {
-  font-size: 26px;
+  font-size: 28px;
   line-height: 1;
 }
 
@@ -174,35 +190,75 @@ body,
   transform: scale(0.91);
 }
 
-/* Portrait (9:16) ergonomic bottom deck */
-body.layout-portrait .joystick-zone {
-  left: 22px;
-  bottom: 20px;
-  width: 128px;
-  height: 128px;
+/* Portrait (9:16) ergonomic lifted deck safely above Android nav bar */
+body.layout-portrait .dpad-zone {
+  left: 18px;
+  bottom: 42px;
+  width: 154px;
+  height: 154px;
 }
 
 body.layout-portrait .bomb-action-btn {
-  right: 24px;
-  bottom: 32px;
-  width: 98px;
-  height: 98px;
+  right: 22px;
+  bottom: 58px;
+  width: 104px;
+  height: 104px;
 }
 
 /* Compact Landscape / 1:1 square adjustments */
-body.layout-landscape .joystick-zone {
-  width: 104px;
-  height: 104px;
-  left: 12px;
+body.layout-landscape .dpad-zone {
+  width: 112px;
+  height: 112px;
+  left: 10px;
   bottom: 18px;
 }
 
+body.layout-landscape .dpad-btn {
+  font-size: 16px;
+  border-radius: 10px;
+}
+
 body.layout-landscape .bomb-action-btn {
-  width: 84px;
-  height: 84px;
+  width: 86px;
+  height: 86px;
   right: 12px;
   bottom: 24px;
   font-size: 13px;
+}
+
+.story-toast {
+  position: absolute;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(90vw, 440px);
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid #a855f7;
+  border-radius: 12px;
+  padding: 7px 12px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f5d0fe;
+  z-index: 11;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.story-toast.hidden {
+  display: none;
+}
+
+.story-preview-box {
+  background: rgba(30, 41, 59, 0.85);
+  border: 1.5px solid rgba(168, 85, 247, 0.5);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #e9d5ff;
+  font-weight: 600;
+  text-align: left;
 }
 
 /* ==================== OVERLAY MODALS ==================== */
