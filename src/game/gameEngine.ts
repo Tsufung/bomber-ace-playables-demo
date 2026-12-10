@@ -1357,6 +1357,26 @@ export class BomberGameEngine {
     }
   }
 
+  private recordRunAndSyncScore(): void {
+    if (this.score > 0) {
+      const nextRuns = [
+        ...this.saveData.bestRuns,
+        {
+          score: this.score,
+          stage: this.stage,
+          difficulty: this.saveData.difficulty,
+          map: this.activeMap,
+        },
+      ]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5);
+      this.saveData.bestRuns = nextRuns;
+    }
+    void this.sdk.saveData(this.saveData);
+    // YouTube Playables spec: sendScore value must match the user's best high score
+    void this.sdk.sendScore(this.saveData.highScore);
+  }
+
   private handleStageClear(): void {
     this.phase = 'STAGE_CLEAR';
     const timeBonus = Math.floor(this.timeRemaining) * 5;
@@ -1369,15 +1389,13 @@ export class BomberGameEngine {
     }
 
     this.sound.playStageClear();
-    void this.sdk.saveData(this.saveData);
-    void this.sdk.sendScore(this.score);
+    this.recordRunAndSyncScore();
     this.emitHud();
   }
 
   private handlePlayerKnockedOut(): void {
     this.phase = 'KNOCKED_OUT';
-    void this.sdk.saveData(this.saveData);
-    void this.sdk.sendScore(this.score);
+    this.recordRunAndSyncScore();
     this.emitHud();
   }
 

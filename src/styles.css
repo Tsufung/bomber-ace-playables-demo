@@ -365,6 +365,86 @@ body.layout-landscape .bomb-action-btn {
   transform: scale(0.95);
 }
 
+.rank-tier-box {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1.5px solid rgba(250, 204, 21, 0.45);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rank-tier-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: #fde047;
+}
+
+.rank-bar-bg {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #0f172a;
+  overflow: hidden;
+}
+
+.rank-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #fde047);
+  border-radius: 999px;
+}
+
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+}
+
+.rank-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.72);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rank-item.is-you {
+  background: rgba(250, 204, 21, 0.2);
+  border: 1.5px solid #fde047;
+  color: #fef08a;
+}
+
+.rank-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rank-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid #ffffff;
+  flex-shrink: 0;
+}
+
+.rank-sync-note {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
 .btn {
   width: 100%;
   padding: 13px 16px;

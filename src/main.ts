@@ -83,7 +83,10 @@ function bootstrap(): void {
           <div id="skin-grid" class="skin-grid"></div>
         </div>
         <button id="btn-bonus-ad" class="btn btn-reward" type="button">${t('BONUS_SLOT_AD')}</button>
-        <button id="btn-play" class="btn btn-primary" type="button">${t('PLAY')}</button>
+        <div class="btn-row">
+          <button id="btn-rank-title" class="btn btn-secondary" type="button">${t('RANK_BTN')}</button>
+          <button id="btn-play" class="btn btn-primary" type="button">${t('PLAY')}</button>
+        </div>
       </div>
     </div>
 
@@ -117,7 +120,22 @@ function bootstrap(): void {
         <div class="modal-heading">${t('KNOCKED_OUT')}</div>
         <div id="gameover-sub" class="modal-sub"></div>
         <button id="btn-revive-ad" class="btn btn-reward" type="button">${t('REVIVE_AD')}</button>
-        <button id="btn-play-again" class="btn btn-primary" type="button">${t('PLAY_AGAIN')}</button>
+        <div class="btn-row">
+          <button id="btn-rank-over" class="btn btn-secondary" type="button">${t('RANK_BTN')}</button>
+          <button id="btn-play-again" class="btn btn-primary" type="button">${t('PLAY_AGAIN')}</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="overlay-rank" class="overlay-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-heading">${t('RANK_TITLE')}</div>
+        <div id="rank-tier-box" class="rank-tier-box"></div>
+        <div id="rank-board" class="rank-list"></div>
+        <div class="skin-label">${t('RANK_RECENT_BEST')}</div>
+        <div id="rank-runs" class="rank-list"></div>
+        <div class="rank-sync-note">${t('RANK_YT_SYNC')}</div>
+        <button id="btn-rank-close" class="btn btn-primary" type="button">${t('CLOSE')}</button>
       </div>
     </div>
 
@@ -153,6 +171,7 @@ function bootstrap(): void {
   const titleStats = document.getElementById('title-stats') as HTMLDivElement;
   const skinGrid = document.getElementById('skin-grid') as HTMLDivElement;
   const btnBonusAd = document.getElementById('btn-bonus-ad') as HTMLButtonElement;
+  const btnRankTitle = document.getElementById('btn-rank-title') as HTMLButtonElement;
   const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
 
   const overlayPause = document.getElementById('overlay-pause') as HTMLDivElement;
@@ -167,7 +186,14 @@ function bootstrap(): void {
   const overlayGameOver = document.getElementById('overlay-gameover') as HTMLDivElement;
   const gameoverSub = document.getElementById('gameover-sub') as HTMLDivElement;
   const btnReviveAd = document.getElementById('btn-revive-ad') as HTMLButtonElement;
+  const btnRankOver = document.getElementById('btn-rank-over') as HTMLButtonElement;
   const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElement;
+
+  const overlayRank = document.getElementById('overlay-rank') as HTMLDivElement;
+  const rankTierBox = document.getElementById('rank-tier-box') as HTMLDivElement;
+  const rankBoard = document.getElementById('rank-board') as HTMLDivElement;
+  const rankRuns = document.getElementById('rank-runs') as HTMLDivElement;
+  const btnRankClose = document.getElementById('btn-rank-close') as HTMLButtonElement;
 
   const overlayAd = document.getElementById('overlay-ad') as HTMLDivElement;
 
@@ -260,8 +286,92 @@ function bootstrap(): void {
 
   engine = new BomberGameEngine(canvas, sdk, sound, syncHud);
 
+  const RANK_TIERS = [
+    { name: 'ROOKIE', min: 0 },
+    { name: 'BRONZE', min: 1000 },
+    { name: 'SILVER', min: 2500 },
+    { name: 'GOLD', min: 5000 },
+    { name: 'PLATINUM', min: 9000 },
+    { name: 'BOMBER ACE', min: 15000 },
+  ];
+
+  const AI_CHAMPIONS = [
+    { name: 'Sky Bot', score: 1200, color: '#06b6d4' },
+    { name: 'Frost Bot', score: 2800, color: '#60a5fa' },
+    { name: 'Blaze Bot', score: 4800, color: '#f97316' },
+    { name: 'Cyber Bot', score: 7500, color: '#8b5cf6' },
+    { name: 'Nova Ace', score: 11000, color: '#ec4899' },
+    { name: 'Grand Ace', score: 16000, color: '#dc2626' },
+  ];
+
+  const openRankingsModal = (): void => {
+    sound.playClick();
+    const save = engine.getSaveData();
+    const skin = CHIBI_SKINS.find((s) => s.id === save.selectedColor) || CHIBI_SKINS[0];
+
+    let tierIdx = 0;
+    for (let i = 0; i < RANK_TIERS.length; i++) {
+      if (save.highScore >= RANK_TIERS[i].min) tierIdx = i;
+    }
+    const curTier = RANK_TIERS[tierIdx];
+    const nextTier = RANK_TIERS[tierIdx + 1];
+    const pct = nextTier
+      ? Math.min(100, Math.round(((save.highScore - curTier.min) / (nextTier.min - curTier.min)) * 100))
+      : 100;
+    const hint = nextTier
+      ? t('RANK_NEXT_HINT', { pts: Math.max(0, nextTier.min - save.highScore), next: nextTier.name })
+      : t('RANK_MAX_HINT');
+
+    rankTierBox.innerHTML = `
+      <div class="rank-tier-title">${t('RANK_TIER_LABEL', { tier: curTier.name })}</div>
+      <div class="rank-bar-bg"><div class="rank-bar-fill" style="width:${pct}%"></div></div>
+      <div class="rank-sync-note">${hint}</div>
+    `;
+
+    const entries = [
+      ...AI_CHAMPIONS.map((c) => ({ ...c, isYou: false })),
+      { name: t('RANK_YOU'), score: save.highScore, color: skin.helmet, isYou: true },
+    ].sort((a, b) => b.score - a.score);
+
+    rankBoard.innerHTML = entries
+      .map(
+        (e, idx) => `
+      <div class="rank-item${e.isYou ? ' is-you' : ''}">
+        <span class="rank-left">
+          <span>#${idx + 1}</span>
+          <span class="rank-dot" style="background:${e.color}"></span>
+          <span>${e.name}</span>
+        </span>
+        <span>${e.score.toLocaleString()}</span>
+      </div>`
+      )
+      .join('');
+
+    if (save.bestRuns.length === 0) {
+      rankRuns.innerHTML = `<div class="rank-sync-note">${t('RANK_NO_RUNS')}</div>`;
+    } else {
+      rankRuns.innerHTML = save.bestRuns
+        .map(
+          (r, idx) => `
+        <div class="rank-item">
+          <span>#${idx + 1} • S${r.stage} ${r.map} (${r.difficulty})</span>
+          <span>${r.score.toLocaleString()}</span>
+        </div>`
+        )
+        .join('');
+    }
+
+    overlayRank.classList.remove('hidden');
+  };
+
   // ==================== BUTTON EVENTS ====================
   btnPlay.addEventListener('click', () => engine.startNewRun());
+  btnRankTitle.addEventListener('click', openRankingsModal);
+  btnRankOver.addEventListener('click', openRankingsModal);
+  btnRankClose.addEventListener('click', () => {
+    sound.playClick();
+    overlayRank.classList.add('hidden');
+  });
   btnBonusAd.addEventListener('click', () => void engine.activateBonusSlotWithAd());
   btnPause.addEventListener('click', () => engine.togglePause());
   btnResume.addEventListener('click', () => engine.resumeGame());

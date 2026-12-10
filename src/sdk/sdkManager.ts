@@ -9,6 +9,13 @@ export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
 export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
 export type MapSelection = 'AUTO' | 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER';
 
+export interface RunRecord {
+  score: number;
+  stage: number;
+  difficulty: DifficultyLevel;
+  map: string;
+}
+
 export interface PlayerSaveData {
   highScore: number;
   bestStage: number;
@@ -19,6 +26,7 @@ export interface PlayerSaveData {
   botCount: number;
   controlScheme: ControlScheme;
   mapSelection: MapSelection;
+  bestRuns: RunRecord[];
 }
 
 export const DEFAULT_SAVE_DATA: PlayerSaveData = {
@@ -31,6 +39,7 @@ export const DEFAULT_SAVE_DATA: PlayerSaveData = {
   botCount: 4,
   controlScheme: 'BOTH',
   mapSelection: 'AUTO',
+  bestRuns: [],
 };
 
 interface YTGameGlobal {
@@ -210,6 +219,7 @@ export class YTGameSDKManager {
           difficulty,
           controlScheme,
           mapSelection,
+          bestRuns: Array.isArray(parsed.bestRuns) ? parsed.bestRuns.slice(0, 5) : [],
           unlockedColors: Array.isArray(parsed.unlockedColors) ? parsed.unlockedColors : [0],
         };
       }
