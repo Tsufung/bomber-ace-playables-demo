@@ -1,8 +1,69 @@
-import type { ControlScheme, GameMode } from '../sdk/sdkManager';
+import type { ControlScheme, GameMode, HeroId, RankedModifier } from '../sdk/sdkManager';
 
 export type ActiveMapTheme = 'MEADOW' | 'DESERT' | 'SNOW' | 'WATER' | 'VOLCANO' | 'CYBER';
 
 export type ChibiSkinStyle = 'TROOPER' | 'SAMURAI' | 'ROBOT' | 'WITCH' | 'MAGE' | 'GHOST' | 'JET';
+
+export type BossArchetype = 'NONE' | 'IRON_GOLEM' | 'CYBER_MECH' | 'LAVA_DRAGON' | 'VOID_EMPEROR';
+
+export interface HeroSpec {
+  id: HeroId;
+  name: string;
+  icon: string;
+  skillShort: string;
+  helmet: string;
+  suit: string;
+  accent: string;
+  skinStyle: ChibiSkinStyle;
+  cost: number;
+}
+
+export const HERO_SPECS: HeroSpec[] = [
+  {
+    id: 'PYRO',
+    name: 'Pyro',
+    icon: '🔥',
+    skillShort: '+1 Range & Fast Fuse',
+    helmet: '#dc2626',
+    suit: '#ef4444',
+    accent: '#facc15',
+    skinStyle: 'JET',
+    cost: 0,
+  },
+  {
+    id: 'VOLT',
+    name: 'Volt',
+    icon: '⚡',
+    skillShort: 'Fastest + Kick Bomb',
+    helmet: '#0891b2',
+    suit: '#06b6d4',
+    accent: '#00f5ff',
+    skinStyle: 'ROBOT',
+    cost: 20,
+  },
+  {
+    id: 'GEAR',
+    name: 'Gear',
+    icon: '⚙',
+    skillShort: 'Remote Detonate (E)',
+    helmet: '#ca8a04',
+    suit: '#eab308',
+    accent: '#fef08a',
+    skinStyle: 'TROOPER',
+    cost: 35,
+  },
+  {
+    id: 'FROST',
+    name: 'Frost',
+    icon: '❄',
+    skillShort: 'Frost Freeze Slow',
+    helmet: '#1d4ed8',
+    suit: '#38bdf8',
+    accent: '#e0f2fe',
+    skinStyle: 'MAGE',
+    cost: 50,
+  },
+];
 
 export type BombStyleKind = 'WATER' | 'FIRE' | 'BUBBLE' | 'LIGHTNING' | 'SLIME' | 'GALAXY';
 
@@ -112,8 +173,11 @@ export const enum TileType {
   EMPTY = 0,
   SOLID = 1,
   CRATE = 2,
-  WATER = 3, // Natural Water stream: walkable but slows movement!
-  TALL_GRASS = 4, // Natural Earth foliage: walkable soft turf!
+  WATER = 3,
+  TALL_GRASS = 4,
+  TNT = 5, // Steampunk Explosive TNT Barrel (3x3 chain blast!)
+  CRUMBLE = 6, // Neon Sky crumbling tile (collapses to SOLID pit after stepped on!)
+  ICE_PATCH = 7, // Slippery ice patch in Lava Fortress
 }
 
 export type PowerUpKind = 'BOMB' | 'FLAME' | 'SPEED' | 'SHIELD' | 'GOLD';
@@ -144,6 +208,10 @@ export interface Actor {
   id: number;
   isPlayer: boolean;
   isBoss: boolean;
+  bossType: BossArchetype;
+  bossSkillTimer: number;
+  heroId: HeroId;
+  freezeTimer: number;
   hp: number;
   maxHp: number;
   skinStyle: ChibiSkinStyle;
@@ -184,10 +252,16 @@ export interface Bomb {
   ownerId: number;
   col: number;
   row: number;
+  x: number;
+  y: number;
+  slideVx: number;
+  slideVy: number;
   fuse: number;
   maxFuse: number;
   range: number;
   style: BombStyleKind;
+  isRemote: boolean;
+  isFrost: boolean;
   passableByOwner: boolean;
 }
 
@@ -200,6 +274,44 @@ export interface FlameCell {
   dir: FlameDir;
   isCore: boolean;
   isEnd: boolean;
+  isFrost: boolean;
+}
+
+export interface ShockwaveRing {
+  x: number;
+  y: number;
+  color: string;
+  age: number;
+  maxAge: number;
+  maxRadius: number;
+}
+
+export interface DebrisShard {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vrot: number;
+  size: number;
+  color: string;
+  age: number;
+  maxAge: number;
+}
+
+export interface MagnetPad {
+  col: number;
+  row: number;
+}
+
+export interface LaserTrap {
+  col: number;
+  row: number;
+  horizontal: boolean;
+  timer: number;
+  warnDuration: number;
+  fireDuration: number;
+  firing: boolean;
 }
 
 export interface PowerUpItem {
@@ -270,6 +382,11 @@ export interface HudState {
   unlockedChapters: number;
   blackHoleUnlocked: boolean;
   storyBannerText: string;
+  selectedHero: HeroId;
+  rankedModifier: RankedModifier;
+  canRemoteDetonate: boolean;
+  rankUpTier: string | null;
+  bossName: string;
   score: number;
   highScore: number;
   coins: number;

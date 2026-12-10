@@ -277,6 +277,123 @@ body,
   box-shadow: 0 0 32px rgba(252, 238, 10, 0.9);
 }
 
+.detonate-action-btn {
+  position: absolute;
+  right: 136px;
+  bottom: 72px;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 2px solid var(--cy-cyan);
+  background: radial-gradient(circle at 35% 30%, var(--cy-yellow), #d97706);
+  color: #050816;
+  font-size: 10px;
+  font-weight: 900;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 18px rgba(252, 238, 10, 0.75);
+}
+
+.detonate-action-btn:active {
+  transform: scale(0.9);
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.hero-card {
+  background: rgba(15, 23, 52, 0.92);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+  padding: 7px 8px;
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hero-card.selected {
+  border-color: var(--cy-yellow);
+  background: rgba(252, 238, 10, 0.14);
+  box-shadow: 0 0 12px rgba(252, 238, 10, 0.3);
+}
+
+.hero-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.hero-skill {
+  font-size: 9.5px;
+  color: #7dd3fc;
+  font-weight: 700;
+}
+
+.mod-strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.mod-btn {
+  background: rgba(15, 23, 52, 0.9);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  border-radius: 7px;
+  padding: 5px 2px;
+  color: #cbd5e1;
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mod-btn.active {
+  border-color: var(--cy-pink);
+  background: rgba(255, 42, 133, 0.22);
+  color: #ff7eb3;
+  box-shadow: 0 0 10px rgba(255, 42, 133, 0.35);
+}
+
+.podium-row {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  align-items: end;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.podium-col {
+  background: rgba(15, 23, 52, 0.92);
+  border: 1.5px solid rgba(0, 245, 255, 0.35);
+  border-radius: 10px 10px 4px 4px;
+  padding: 7px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.podium-col.first {
+  border-color: var(--cy-yellow);
+  background: rgba(252, 238, 10, 0.14);
+  padding-top: 12px;
+  box-shadow: 0 0 14px rgba(252, 238, 10, 0.28);
+}
+
 body.layout-portrait .dpad-zone {
   left: 18px;
   bottom: 42px;

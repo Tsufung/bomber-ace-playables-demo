@@ -1,6 +1,14 @@
 import { SoundEngine } from '../audio/soundEngine';
 import { t } from '../i18n/strings';
-import { ControlScheme, DEFAULT_SAVE_DATA, GameMode, PlayerSaveData, YTGameSDKManager } from '../sdk/sdkManager';
+import {
+  ControlScheme,
+  DEFAULT_SAVE_DATA,
+  GameMode,
+  HeroId,
+  PlayerSaveData,
+  RankedModifier,
+  YTGameSDKManager,
+} from '../sdk/sdkManager';
 import { ChibiRenderer } from './chibiRenderer';
 import {
   ActiveMapTheme,
@@ -10,25 +18,55 @@ import {
   Bomb,
   BombStyleKind,
   BoostPad,
+  BossArchetype,
   CHIBI_SKINS,
   ChibiSkinStyle,
+  DebrisShard,
   FlameCell,
   FlameDir,
   FloatingPopup,
   GamePhase,
+  HERO_SPECS,
   HudState,
+  LaserTrap,
   LavaVent,
   MAX_FLAME_RANGE,
   MAX_LIVES,
+  MagnetPad,
   Particle,
   PortalPad,
   PowerUpItem,
   PowerUpKind,
+  ShockwaveRing,
   TileType,
   WORLD_THEMES,
 } from './types';
 
-const LIFE_REGEN_MS = 180_000; // Passive +1 life every 3 minutes
+const LIFE_REGEN_MS = 180_000;
+
+export const OFFICIAL_TIERS = [
+  { name: 'BRONZE', min: 0 },
+  { name: 'SILVER', min: 1500 },
+  { name: 'GOLD', min: 4000 },
+  { name: 'PLATINUM', min: 8000 },
+  { name: 'LEGEND', min: 14000 },
+];
+
+export function getTierForScore(score: number): string {
+  let tier = OFFICIAL_TIERS[0].name;
+  for (const tSpec of OFFICIAL_TIERS) {
+    if (score >= tSpec.min) tier = tSpec.name;
+  }
+  return tier;
+}
+
+const BOSS_NAMES: Record<BossArchetype, string> = {
+  NONE: '',
+  IRON_GOLEM: 'IRON GOLEM',
+  CYBER_MECH: 'CYBER-MECH',
+  LAVA_DRAGON: 'LAVA DRAGON',
+  VOID_EMPEROR: 'VOID EMPEROR',
+};
 
 const RIVAL_PALETTES: Array<{
   helmet: string;
@@ -79,11 +117,19 @@ export class BomberGameEngine {
   private flames: FlameCell[] = [];
   private powerUps: PowerUpItem[] = [];
   private particles: Particle[] = [];
+  private shockwaves: ShockwaveRing[] = [];
+  private debris: DebrisShard[] = [];
   private popups: FloatingPopup[] = [];
   private lavaVents: LavaVent[] = [];
   private portals: PortalPad[] = [];
   private boostPads: BoostPad[] = [];
+  private magnetPads: MagnetPad[] = [];
+  private laserTraps: LaserTrap[] = [];
   private blackHole: BlackHoleExit | null = null;
+  private bombRainTimer = 0;
+  private matchElapsed = 0;
+  private rankUpTier: string | null = null;
+  private prevTierBeforeRun = 'BRONZE';
   private cameraX = 1.5;
   private cameraY = 1.5;
   private storyBannerTimer = 0;
@@ -240,7 +286,74 @@ export class BomberGameEngine {
     if (this.dropBomb(player)) {
       this.sound.playBombPlace();
       if (this.tutorialStep < 2) this.tutorialStep = 2;
+      this.emitHud();
     }
+  }
+
+  public triggerRemoteDetonate(): void {
+    if (this.phase !== 'PLAYING' || this.isPaused()) return;
+    const player = this.actors.find((a) => a.isPlayer && a.alive);
+    if (!player || player.heroId !== 'GEAR') return;
+    const remoteBombs = this.bombs.filter((b) => b.ownerId === player.id && b.isRemote);
+    if (remoteBombs.length === 0) return;
+    for (const b of remoteBombs) {
+      b.fuse = 0;
+    }
+    this.emitHud();
+  }
+
+  public selectOrBuyHero(heroId: HeroId): boolean {
+    const spec = HERO_SPECS.find((h) => h.id === heroId);
+    if (!spec) return false;
+    if (this.saveData.unlockedHeroes.includes(heroId)) {
+      this.saveData.selectedHero = heroId;
+      this.applySelectedSkinToPlayer();
+      this.sound.playClick();
+      void this.sdk.saveData(this.saveData);
+      this.emitHud();
+      return true;
+    }
+    if (this.saveData.coins >= spec.cost) {
+      this.saveData.coins -= spec.cost;
+      this.saveData.unlockedHeroes.push(heroId);
+      this.saveData.selectedHero = heroId;
+      this.applySelectedSkinToPlayer();
+      this.sound.playPowerUp();
+      void this.sdk.saveData(this.saveData);
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  public async unlockHeroWithAd(heroId: HeroId): Promise<boolean> {
+    const spec = HERO_SPECS.find((h) => h.id === heroId);
+    if (!spec || this.adBusy || this.saveData.unlockedHeroes.includes(heroId)) return false;
+    this.sound.playClick();
+    this.adBusy = true;
+    this.emitHud();
+    const granted = await this.sdk.showRewardedAd('unlock_hero');
+    this.adBusy = false;
+    if (granted) {
+      this.saveData.unlockedHeroes.push(heroId);
+      this.saveData.selectedHero = heroId;
+      this.applySelectedSkinToPlayer();
+      this.sound.playPowerUp();
+      void this.sdk.saveData(this.saveData);
+    }
+    this.emitHud();
+    return granted;
+  }
+
+  public setRankedModifier(mod: RankedModifier): void {
+    if (this.saveData.rankedModifier === mod) return;
+    this.saveData.rankedModifier = mod;
+    this.sound.playClick();
+    void this.sdk.saveData(this.saveData);
+    if (this.phase === 'TITLE' && this.gameMode === 'RANKED') {
+      this.setupActiveLevel(false);
+    }
+    this.emitHud();
   }
 
   public togglePause(): void {
@@ -369,7 +482,7 @@ export class BomberGameEngine {
     this.adBusy = false;
 
     if (this.gameMode === 'CAMPAIGN') {
-      this.campaignChapter = this.campaignChapter < 6 ? this.campaignChapter + 1 : 1;
+      this.campaignChapter = this.campaignChapter < 4 ? this.campaignChapter + 1 : 1;
       this.saveData.campaignChapter = this.campaignChapter;
     } else {
       if (this.stage < 10) {
@@ -599,15 +712,25 @@ export class BomberGameEngine {
   }
 
   private applySelectedSkinToPlayer(): void {
+    const hero = HERO_SPECS.find((h) => h.id === this.saveData.selectedHero) || HERO_SPECS[0];
     const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
     const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
     const player = this.actors.find((a) => a.isPlayer);
     if (player) {
-      player.skinStyle = skin.style;
+      player.heroId = hero.id;
+      // If using default Ace skin (id 0), showcase the selected Hero's signature look!
+      if (skin.id === 0) {
+        player.skinStyle = hero.skinStyle;
+        player.helmetColor = hero.helmet;
+        player.suitColor = hero.suit;
+        player.accentColor = hero.accent;
+      } else {
+        player.skinStyle = skin.style;
+        player.helmetColor = skin.helmet;
+        player.suitColor = skin.suit;
+        player.accentColor = skin.accent;
+      }
       player.bombStyle = bombSpec.kind;
-      player.helmetColor = skin.helmet;
-      player.suitColor = skin.suit;
-      player.accentColor = skin.accent;
     }
   }
 
@@ -657,7 +780,13 @@ export class BomberGameEngine {
   }
 
   private isWalkableTile(tile: TileType | undefined): boolean {
-    return tile === TileType.EMPTY || tile === TileType.WATER || tile === TileType.TALL_GRASS;
+    return (
+      tile === TileType.EMPTY ||
+      tile === TileType.WATER ||
+      tile === TileType.TALL_GRASS ||
+      tile === TileType.CRUMBLE ||
+      tile === TileType.ICE_PATCH
+    );
   }
 
   private updateFogOfWar(px: number, py: number): void {
@@ -665,28 +794,86 @@ export class BomberGameEngine {
     const visionR = 4.35;
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
-        if (this.fogGrid[r][c] === 2) {
-          this.fogGrid[r][c] = 1;
-        }
+        if (this.fogGrid[r][c] === 2) this.fogGrid[r][c] = 1;
         const dist = Math.hypot(c + 0.5 - px, r + 0.5 - py);
-        if (dist <= visionR) {
-          this.fogGrid[r][c] = 2;
-        }
+        if (dist <= visionR) this.fogGrid[r][c] = 2;
       }
     }
   }
 
+  private createPlayerActor(x: number, y: number, facingY: number, applyBonus: boolean): Actor {
+    const hero = HERO_SPECS.find((h) => h.id === this.saveData.selectedHero) || HERO_SPECS[0];
+    const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
+    const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
+    const extraBomb = applyBonus && this.bonusSlotActive ? 1 : 0;
+    const extraFlame = applyBonus && this.bonusSlotActive ? 1 : 0;
+    if (applyBonus && this.bonusSlotActive) this.bonusSlotActive = false;
+
+    const speedMod =
+      this.gameMode === 'RANKED' && this.saveData.rankedModifier === 'SPEED_BLITZ' ? 1.35 : 1;
+    const heroSpeedMul = hero.id === 'VOLT' ? 1.16 : 1;
+    const baseRange = hero.id === 'PYRO' ? 2 : 1;
+
+    return {
+      id: this.nextEntityId++,
+      isPlayer: true,
+      isBoss: false,
+      bossType: 'NONE',
+      bossSkillTimer: 0,
+      heroId: hero.id,
+      freezeTimer: 0,
+      hp: 1,
+      maxHp: 1,
+      skinStyle: skin.id === 0 ? hero.skinStyle : skin.style,
+      bombStyle: bombSpec.kind,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      facingX: 0,
+      facingY,
+      renderFacingX: 0,
+      renderFacingY: facingY,
+      squashX: 1,
+      squashY: 1,
+      hopZ: 0,
+      scarfPhase: 0,
+      dustTimer: 0,
+      portalCooldown: 0,
+      speed: 3.85 * heroSpeedMul * speedMod,
+      maxBombs: 1 + extraBomb,
+      activeBombs: 0,
+      flameRange: Math.min(MAX_FLAME_RANGE, baseRange + extraFlame),
+      hasShield: false,
+      invulnTimer: 1.6,
+      walkPhase: 0,
+      blinkTimer: 2.2,
+      alive: true,
+      helmetColor: skin.id === 0 ? hero.helmet : skin.helmet,
+      suitColor: skin.id === 0 ? hero.suit : skin.suit,
+      accentColor: skin.id === 0 ? hero.accent : skin.accent,
+      aiDecisionTimer: 0,
+      aiTargetDirX: 0,
+      aiTargetDirY: 0,
+    };
+  }
+
   /**
-   * Bottom-to-Top Story Expedition (13x21) with True Fog of War!
-   * Player starts at the bottom, pushes north clearing fog & hunting hidden bots,
-   * and unseals the Black Hole Portal at the top summit!
+   * 4-Chapter Story Campaign (Bottom-to-Top Fog of War + Black Hole + 4 Signature Bosses):
+   * Ch.1 Steampunk Village (Conveyors + TNT Barrels + Iron Golem)
+   * Ch.2 Cyber-Labyrinth (Teleport Pads + Bomb Magnets + Cyber-Mech)
+   * Ch.3 Lava Fortress (Lava Vents + Ice Patches + Lava Dragon)
+   * Ch.4 Neon Sky Arena (Crumbling Floors + Laser Traps + Void Emperor)
    */
   private setupStoryChapter(chapterNum: number, applyBonus: boolean): void {
     const cols = 13;
     const rows = 21;
     this.cols = cols;
     this.rows = rows;
-    this.activeMap = WORLD_THEMES[(chapterNum - 1) % WORLD_THEMES.length];
+    const chThemes: ActiveMapTheme[] = ['MEADOW', 'CYBER', 'VOLCANO', 'WATER'];
+    const chBosses: BossArchetype[] = ['IRON_GOLEM', 'CYBER_MECH', 'LAVA_DRAGON', 'VOID_EMPEROR'];
+    this.activeMap = chThemes[(chapterNum - 1) % chThemes.length];
+    const bossArch = chBosses[(chapterNum - 1) % chBosses.length];
 
     this.grid = [];
     this.fogGrid = Array.from({ length: rows }, () => Array<number>(cols).fill(0));
@@ -695,21 +882,27 @@ export class BomberGameEngine {
     this.flames = [];
     this.powerUps = [];
     this.particles = [];
+    this.shockwaves = [];
+    this.debris = [];
     this.popups = [];
     this.lavaVents = [];
     this.portals = [];
     this.boostPads = [];
+    this.magnetPads = [];
+    this.laserTraps = [];
 
-    const startCol = Math.floor(cols / 2); // col 6
-    const startRow = rows - 2; // row 19 (bottom!)
-    this.blackHole = { col: startCol, row: 1, unlocked: false }; // top summit!
+    const startCol = Math.floor(cols / 2);
+    const startRow = rows - 2;
+    this.blackHole = { col: startCol, row: 1, unlocked: false };
     this.cameraX = startCol + 0.5;
     this.cameraY = startRow + 0.5;
     this.storyBannerText = `${t(`STORY_TITLE_${chapterNum}`)}: ${t(`STORY_DESC_${chapterNum}`)}`;
     this.storyBannerTimer = 6.5;
 
     const tuning = this.getAutoTuning();
-    this.timeRemaining = 200;
+    this.timeRemaining = 210;
+    this.matchElapsed = 0;
+    this.bombRainTimer = 0;
     this.suddenDeath = false;
     this.suddenDeathTimer = 0;
     this.suddenDeathPath = this.buildSpiralPath();
@@ -718,10 +911,11 @@ export class BomberGameEngine {
     this.doubleCoinsClaimed = false;
     this.stageCoinsEarned = 0;
     this.worldJustUnlocked = null;
+    this.rankUpTier = null;
+    this.prevTierBeforeRun = getTierForScore(this.saveData.highScore);
     this.comboCount = 0;
     this.comboTimer = 0;
 
-    // 1. Build tall bottom-to-top exploration maze
     for (let r = 0; r < rows; r++) {
       const row: TileType[] = [];
       for (let c = 0; c < cols; c++) {
@@ -733,39 +927,16 @@ export class BomberGameEngine {
       this.grid.push(row);
     }
 
-    // Natural biome terrain overlays
-    if (this.activeMap === 'WATER' || this.activeMap === 'MEADOW') {
-      // Shimmering cross river bands
-      for (const wr of [7, 13]) {
-        for (let c = 2; c < cols - 2; c++) {
-          if (this.grid[wr][c] === TileType.EMPTY && c !== startCol) {
-            this.grid[wr][c] = TileType.WATER;
-          }
-        }
-      }
-    }
-    if (this.activeMap === 'MEADOW' || this.activeMap === 'DESERT') {
-      for (let r = 2; r < rows - 3; r++) {
-        for (let c = 1; c < cols - 1; c++) {
-          if (this.grid[r][c] === TileType.EMPTY && (c * 7 + r * 5) % 9 === 0) {
-            this.grid[r][c] = TileType.TALL_GRASS;
-          }
-        }
-      }
-    }
-
-    // Spawn hidden guardians in upper & middle fogged zones (rows 2..14)
     const guardCandidates: Array<[number, number]> = [
-      [startCol, 3],
+      [startCol, 3], // Chapter Boss spawns guarding the summit Black Hole!
       [3, 5],
       [9, 5],
       [3, 9],
       [9, 9],
-      [startCol, 11],
-      [3, 13],
-      [9, 13],
+      [startCol, 12],
+      [3, 14],
     ];
-    const guardCount = chapterNum === 6 ? 6 : Math.min(8, 3 + chapterNum);
+    const guardCount = Math.min(7, 3 + chapterNum);
     const guardSpawns = guardCandidates.slice(0, guardCount);
 
     const safeKeys = new Set<string>([
@@ -792,119 +963,130 @@ export class BomberGameEngine {
       }
     }
 
-    // Biome Hazards: Volcano Lava Vents & Cyber Portals/Boosts
-    if (this.activeMap === 'VOLCANO' || chapterNum === 6) {
-      for (const [vc, vr] of [
-        [3, 7],
-        [9, 7],
-        [3, 15],
-        [9, 15],
-      ]) {
-        if (this.isWalkableTile(this.grid[vr]?.[vc])) {
-          this.grid[vr][vc] = TileType.EMPTY;
-          safeKeys.add(`${vc},${vr}`);
-          this.lavaVents.push({
-            col: vc,
-            row: vr,
-            timer: 2.4 + Math.random() * 2,
-            warnDuration: 1.5,
-            eruptDuration: 0.65,
-            erupting: false,
-          });
-        }
-      }
-    }
-    if (this.activeMap === 'CYBER' || this.activeMap === 'SNOW') {
-      const pads: BoostPad[] = [
+    // Chapter-specific Signature Mechanics!
+    if (chapterNum === 1) {
+      // Ch.1 Steampunk Village: Conveyor Belts + TNT Barrels!
+      for (const pad of [
         { col: startCol, row: 15, dirX: 0, dirY: -1 },
         { col: startCol, row: 7, dirX: 0, dirY: -1 },
-      ];
-      for (const pad of pads) {
-        this.grid[pad.row][pad.col] = TileType.EMPTY;
+        { col: 3, row: 11, dirX: 1, dirY: 0 },
+        { col: 9, row: 11, dirX: -1, dirY: 0 },
+      ]) {
         safeKeys.add(`${pad.col},${pad.row}`);
         this.boostPads.push(pad);
       }
-    }
-    if (this.activeMap === 'CYBER') {
-      this.grid[15][1] = TileType.EMPTY;
-      this.grid[5][11] = TileType.EMPTY;
+    } else if (chapterNum === 2) {
+      // Ch.2 Cyber-Labyrinth: Teleport Pads + Bomb Magnets!
+      for (const [mc, mr] of [
+        [startCol, 9],
+        [startCol, 15],
+      ]) {
+        safeKeys.add(`${mc},${mr}`);
+        this.magnetPads.push({ col: mc, row: mr });
+      }
       safeKeys.add('1,15');
       safeKeys.add('11,5');
       this.portals.push(
         { col: 1, row: 15, pairCol: 11, pairRow: 5, color: '#00f5ff' },
         { col: 11, row: 5, pairCol: 1, pairRow: 15, color: '#ff2a85' }
       );
-    }
-
-    // Crates scattered throughout the misty dungeon
-    for (let r = 1; r < rows - 1; r++) {
-      for (let c = 1; c < cols - 1; c++) {
-        if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`)) {
-          if (Math.random() < 0.44) this.grid[r][c] = TileType.CRATE;
+    } else if (chapterNum === 3) {
+      // Ch.3 Lava Fortress: Erupting Lava Vents + Slippery Ice Patches!
+      for (const [vc, vr] of [
+        [3, 7],
+        [9, 7],
+        [3, 15],
+        [9, 15],
+      ]) {
+        safeKeys.add(`${vc},${vr}`);
+        this.lavaVents.push({
+          col: vc,
+          row: vr,
+          timer: 2.2 + Math.random() * 2,
+          warnDuration: 1.5,
+          eruptDuration: 0.65,
+          erupting: false,
+        });
+      }
+      for (let c = 2; c < cols - 2; c++) {
+        if (this.grid[11][c] === TileType.EMPTY && !safeKeys.has(`${c},11`)) {
+          this.grid[11][c] = TileType.ICE_PATCH;
+        }
+      }
+    } else if (chapterNum === 4) {
+      // Ch.4 Neon Sky Arena: Crumbling Floors + Laser Traps!
+      for (const [lc, lr, horiz] of [
+        [startCol, 7, true] as [number, number, boolean],
+        [startCol, 13, true] as [number, number, boolean],
+        [3, 11, false] as [number, number, boolean],
+      ]) {
+        safeKeys.add(`${lc},${lr}`);
+        this.laserTraps.push({
+          col: lc,
+          row: lr,
+          horizontal: horiz,
+          timer: 3.0 + Math.random() * 1.5,
+          warnDuration: 1.3,
+          fireDuration: 0.6,
+          firing: false,
+        });
+      }
+      for (let r = 4; r < rows - 4; r += 2) {
+        for (let c = 2; c < cols - 2; c++) {
+          if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`) && (c + r) % 3 === 0) {
+            this.grid[r][c] = TileType.CRUMBLE;
+          }
         }
       }
     }
 
-    // Spawn Player at bottom center!
-    const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
-    const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
-    const extraBomb = applyBonus && this.bonusSlotActive ? 1 : 0;
-    const extraFlame = applyBonus && this.bonusSlotActive ? 1 : 0;
-    if (applyBonus && this.bonusSlotActive) this.bonusSlotActive = false;
+    // Crates & TNT Barrels (Ch.1 has extra TNT!)
+    for (let r = 1; r < rows - 1; r++) {
+      for (let c = 1; c < cols - 1; c++) {
+        if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`)) {
+          const roll = Math.random();
+          if (chapterNum === 1 && roll < 0.09) {
+            this.grid[r][c] = TileType.TNT;
+          } else if (roll < 0.44) {
+            this.grid[r][c] = TileType.CRATE;
+          }
+        }
+      }
+    }
 
-    this.actors.push({
-      id: this.nextEntityId++,
-      isPlayer: true,
-      isBoss: false,
-      hp: 1,
-      maxHp: 1,
-      skinStyle: skin.style,
-      bombStyle: bombSpec.kind,
-      x: startCol + 0.5,
-      y: startRow + 0.5,
-      vx: 0,
-      vy: 0,
-      facingX: 0,
-      facingY: -1,
-      renderFacingX: 0,
-      renderFacingY: -1,
-      squashX: 1,
-      squashY: 1,
-      hopZ: 0,
-      scarfPhase: 0,
-      dustTimer: 0,
-      portalCooldown: 0,
-      speed: 3.9,
-      maxBombs: 1 + extraBomb,
-      activeBombs: 0,
-      flameRange: Math.min(MAX_FLAME_RANGE, 2 + extraFlame),
-      hasShield: false,
-      invulnTimer: 1.6,
-      walkPhase: 0,
-      blinkTimer: 2.2,
-      alive: true,
-      helmetColor: skin.helmet,
-      suitColor: skin.suit,
-      accentColor: skin.accent,
-      aiDecisionTimer: 0,
-      aiTargetDirX: 0,
-      aiTargetDirY: 0,
-    });
+    // Spawn Player Hero at bottom center
+    this.actors.push(this.createPlayerActor(startCol + 0.5, startRow + 0.5, -1, applyBonus));
 
-    // Spawn Hidden Guardians (Boss at the summit in Ch. 3 & Ch. 6!)
+    // Spawn Chapter Boss + Escort Guardians
     for (let i = 0; i < guardSpawns.length; i++) {
       const [sc, sr] = guardSpawns[i];
-      const isBoss = (chapterNum === 6 || chapterNum === 3) && i === 0;
+      const isBoss = i === 0;
       const pal = RIVAL_PALETTES[(i + chapterNum - 1) % RIVAL_PALETTES.length];
-      const bossHp = chapterNum === 6 ? 8 : 5;
+      const bossHp = 4 + chapterNum * 2;
       this.actors.push({
         id: this.nextEntityId++,
         isPlayer: false,
         isBoss,
+        bossType: isBoss ? bossArch : 'NONE',
+        bossSkillTimer: 3.5,
+        heroId: 'PYRO',
+        freezeTimer: 0,
         hp: isBoss ? bossHp : 1,
         maxHp: isBoss ? bossHp : 1,
-        skinStyle: isBoss ? 'SAMURAI' : pal.style,
-        bombStyle: isBoss ? 'GALAXY' : pal.bomb,
+        skinStyle: isBoss
+          ? bossArch === 'CYBER_MECH'
+            ? 'ROBOT'
+            : bossArch === 'VOID_EMPEROR'
+              ? 'MAGE'
+              : 'SAMURAI'
+          : pal.style,
+        bombStyle: isBoss
+          ? bossArch === 'VOID_EMPEROR'
+            ? 'GALAXY'
+            : bossArch === 'CYBER_MECH'
+              ? 'LIGHTNING'
+              : 'FIRE'
+          : pal.bomb,
         x: sc + 0.5,
         y: sr + 0.5,
         vx: 0,
@@ -919,7 +1101,7 @@ export class BomberGameEngine {
         scarfPhase: Math.random() * 6,
         dustTimer: 0,
         portalCooldown: 0,
-        speed: Math.min(3.75, (2.75 + chapterNum * 0.14) * (isBoss ? 1.06 : 1)),
+        speed: Math.min(3.8, (2.75 + chapterNum * 0.16) * (isBoss ? 1.06 : 1)),
         maxBombs: isBoss ? 3 : 2,
         activeBombs: 0,
         flameRange: Math.min(MAX_FLAME_RANGE, isBoss ? 3 : 2),
@@ -928,22 +1110,20 @@ export class BomberGameEngine {
         walkPhase: Math.random() * 6,
         blinkTimer: 1 + Math.random() * 3,
         alive: true,
-        helmetColor: isBoss ? '#581c87' : pal.helmet,
-        suitColor: isBoss ? '#7e22ce' : pal.suit,
-        accentColor: isBoss ? '#facc15' : pal.accent,
+        helmetColor: isBoss ? (bossArch === 'VOID_EMPEROR' ? '#581c87' : '#991b1b') : pal.helmet,
+        suitColor: isBoss ? (bossArch === 'VOID_EMPEROR' ? '#7e22ce' : '#dc2626') : pal.suit,
+        accentColor: isBoss ? '#fcee0a' : pal.accent,
         aiDecisionTimer: 0.1 + Math.random() * tuning.reactionInterval,
         aiTargetDirX: 0,
         aiTargetDirY: 0,
       });
     }
 
-    // Reveal initial lantern radius around player at bottom!
     this.updateFogOfWar(startCol + 0.5, startRow + 0.5);
   }
 
   private setupStage(worldNum: number, stageNum: number, applyBonus: boolean): void {
     this.blackHole = null;
-    this.fogGrid = null;
     this.storyBannerText = '';
     this.storyBannerTimer = 0;
     const [cols, rows] = this.computeGridSize(stageNum);
@@ -952,18 +1132,28 @@ export class BomberGameEngine {
     this.activeMap = WORLD_THEMES[(worldNum - 1) % WORLD_THEMES.length];
 
     this.grid = [];
+    this.fogGrid =
+      this.saveData.rankedModifier === 'FOG_OF_WAR'
+        ? Array.from({ length: rows }, () => Array<number>(cols).fill(0))
+        : null;
     this.actors = [];
     this.bombs = [];
     this.flames = [];
     this.powerUps = [];
     this.particles = [];
+    this.shockwaves = [];
+    this.debris = [];
     this.popups = [];
     this.lavaVents = [];
     this.portals = [];
     this.boostPads = [];
+    this.magnetPads = [];
+    this.laserTraps = [];
 
     const tuning = this.getAutoTuning();
     this.timeRemaining = stageNum === 9 ? 135 : Math.max(85, 115 + Math.floor(cols / 2) * 3);
+    this.matchElapsed = 0;
+    this.bombRainTimer = 4.5;
     this.suddenDeath = false;
     this.suddenDeathTimer = 0;
     this.suddenDeathPath = this.buildSpiralPath();
@@ -972,6 +1162,8 @@ export class BomberGameEngine {
     this.doubleCoinsClaimed = false;
     this.stageCoinsEarned = 0;
     this.worldJustUnlocked = null;
+    this.rankUpTier = null;
+    this.prevTierBeforeRun = getTierForScore(this.saveData.highScore);
     this.comboCount = 0;
     this.comboTimer = 0;
 
@@ -1076,63 +1268,36 @@ export class BomberGameEngine {
       }
     }
 
-    // 2. Spawn Player Chibi
-    const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
-    const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
-    const extraBomb = applyBonus && this.bonusSlotActive ? 1 : 0;
-    const extraFlame = applyBonus && this.bonusSlotActive ? 1 : 0;
-    if (applyBonus && this.bonusSlotActive) this.bonusSlotActive = false;
-
-    this.actors.push({
-      id: this.nextEntityId++,
-      isPlayer: true,
-      isBoss: false,
-      hp: 1,
-      maxHp: 1,
-      skinStyle: skin.style,
-      bombStyle: bombSpec.kind,
-      x: 1.5,
-      y: 1.5,
-      vx: 0,
-      vy: 0,
-      facingX: 0,
-      facingY: 1,
-      renderFacingX: 0,
-      renderFacingY: 1,
-      squashX: 1,
-      squashY: 1,
-      hopZ: 0,
-      scarfPhase: 0,
-      dustTimer: 0,
-      portalCooldown: 0,
-      speed: 3.85,
-      maxBombs: 1 + extraBomb,
-      activeBombs: 0,
-      flameRange: Math.min(MAX_FLAME_RANGE, 1 + extraFlame),
-      hasShield: false,
-      invulnTimer: 1.6,
-      walkPhase: 0,
-      blinkTimer: 2.2,
-      alive: true,
-      helmetColor: skin.helmet,
-      suitColor: skin.suit,
-      accentColor: skin.accent,
-      aiDecisionTimer: 0,
-      aiTargetDirX: 0,
-      aiTargetDirY: 0,
-    });
+    // 2. Spawn Player Hero
+    this.actors.push(this.createPlayerActor(1.5, 1.5, 1, applyBonus));
+    if (this.fogGrid) this.updateFogOfWar(1.5, 1.5);
 
     // 3. Spawn Smart AI Bots (starts at smart Medium on W1-1 and scales progressively!)
+    const speedMod =
+      this.gameMode === 'RANKED' && this.saveData.rankedModifier === 'SPEED_BLITZ' ? 1.35 : 1;
+    const worldBossTypes: BossArchetype[] = [
+      'IRON_GOLEM',
+      'CYBER_MECH',
+      'LAVA_DRAGON',
+      'VOID_EMPEROR',
+      'LAVA_DRAGON',
+      'VOID_EMPEROR',
+    ];
     for (let i = 0; i < rivalSpawns.length; i++) {
       const [sc, sr] = rivalSpawns[i];
       const isBoss = isBossStage && i === 0;
       const pal = RIVAL_PALETTES[(i + worldNum - 1) % RIVAL_PALETTES.length];
       const bossHp = 4 + worldNum;
+      const bossType: BossArchetype = isBoss ? worldBossTypes[(worldNum - 1) % worldBossTypes.length] : 'NONE';
 
       this.actors.push({
         id: this.nextEntityId++,
         isPlayer: false,
         isBoss,
+        bossType,
+        bossSkillTimer: 3.5,
+        heroId: 'PYRO',
+        freezeTimer: 0,
         hp: isBoss ? bossHp : 1,
         maxHp: isBoss ? bossHp : 1,
         skinStyle: isBoss ? 'SAMURAI' : pal.style,
@@ -1151,7 +1316,7 @@ export class BomberGameEngine {
         scarfPhase: Math.random() * 6,
         dustTimer: 0,
         portalCooldown: 0,
-        speed: Math.min(3.85, tuning.botSpeed * (isBoss ? 1.07 : 1)),
+        speed: Math.min(4.5, tuning.botSpeed * speedMod * (isBoss ? 1.07 : 1)),
         maxBombs: isBoss ? 3 : Math.min(3, 1 + (stageNum >= 4 || worldNum >= 2 ? 1 : 0)),
         activeBombs: 0,
         flameRange: Math.min(MAX_FLAME_RANGE, isBoss ? 3 : 2 + (stageNum >= 7 || worldNum >= 3 ? 1 : 0)),
@@ -1229,9 +1394,12 @@ export class BomberGameEngine {
       if (this.comboTimer <= 0) this.comboCount = 0;
     }
 
-    // Timer & Sudden Death
+    // Timer, Match Modifiers & Sudden Death
+    this.matchElapsed += dt;
     this.timeRemaining = Math.max(0, this.timeRemaining - dt);
-    if (this.timeRemaining <= 25 && !this.suddenDeath) {
+    const earlySudden =
+      this.gameMode === 'RANKED' && this.saveData.rankedModifier === 'SUDDEN_DEATH' && this.matchElapsed >= 45;
+    if ((this.timeRemaining <= 25 || earlySudden) && !this.suddenDeath) {
       this.suddenDeath = true;
       this.spawnPopup(this.cols / 2, this.rows / 2, t('SUDDEN_DEATH'), '#f87171');
       this.emitHud();
@@ -1241,6 +1409,31 @@ export class BomberGameEngine {
       if (this.suddenDeathTimer >= tuning.suddenDeathStepSec) {
         this.suddenDeathTimer = 0;
         this.dropNextSuddenDeathBlock();
+      }
+    }
+
+    // Ranked Modifier: BOMB RAIN (sky bombs parachute in every 4.5s!)
+    if (this.gameMode === 'RANKED' && this.saveData.rankedModifier === 'BOMB_RAIN') {
+      this.bombRainTimer -= dt;
+      if (this.bombRainTimer <= 0) {
+        this.bombRainTimer = 4.5;
+        this.spawnSkyRainBomb();
+      }
+    }
+
+    // Laser Traps (Ch.4 Neon Sky Arena)
+    for (const laser of this.laserTraps) {
+      laser.timer -= dt;
+      if (!laser.firing && laser.timer <= 0) {
+        laser.firing = true;
+        laser.timer = laser.fireDuration;
+        this.fireLaserCells(laser);
+      } else if (laser.firing) {
+        this.fireLaserCells(laser);
+        if (laser.timer <= 0) {
+          laser.firing = false;
+          laser.timer = 3.6 + Math.random() * 1.4;
+        }
       }
     }
 
@@ -1269,8 +1462,12 @@ export class BomberGameEngine {
       if (!actor.alive) continue;
       if (actor.invulnTimer > 0) actor.invulnTimer = Math.max(0, actor.invulnTimer - dt);
       if (actor.portalCooldown > 0) actor.portalCooldown = Math.max(0, actor.portalCooldown - dt);
+      if (actor.freezeTimer > 0) actor.freezeTimer = Math.max(0, actor.freezeTimer - dt);
       actor.blinkTimer -= dt;
       if (actor.blinkTimer <= -0.14) actor.blinkTimer = 2.0 + Math.random() * 2.8;
+
+      const prevCol = Math.floor(actor.x);
+      const prevRow = Math.floor(actor.y);
 
       if (actor.isPlayer) {
         this.moveActor(actor, this.inputX, this.inputY, dt);
@@ -1281,18 +1478,75 @@ export class BomberGameEngine {
         }
       } else {
         this.updateRivalAI(actor, dangerSet, dt);
+        if (actor.isBoss) this.updateBossSignatureSkill(actor, dt);
+      }
+
+      // Crumbling Floor collapses into solid pit right after actor steps off!
+      const newCol = Math.floor(actor.x);
+      const newRow = Math.floor(actor.y);
+      if ((newCol !== prevCol || newRow !== prevRow) && this.grid[prevRow]?.[prevCol] === TileType.CRUMBLE) {
+        this.grid[prevRow][prevCol] = TileType.SOLID;
+        this.spawnDebris(prevCol + 0.5, prevRow + 0.5, '#ff2a85', 6);
       }
 
       this.handleSpecialTileEffects(actor, dt);
       this.collectPowerUps(actor);
     }
 
+    // Update Bombs (sliding Kicked Bombs + Magnet pull + Fuse!)
     for (const bomb of this.bombs) {
       bomb.fuse -= dt;
+
+      // Magnet Pads gently pull stationary bombs within 3 tiles!
+      if (bomb.slideVx === 0 && bomb.slideVy === 0 && this.magnetPads.length > 0) {
+        for (const mp of this.magnetPads) {
+          const mdx = mp.col + 0.5 - bomb.x;
+          const mdy = mp.row + 0.5 - bomb.y;
+          const mdist = Math.hypot(mdx, mdy);
+          if (mdist > 0.25 && mdist < 3.2) {
+            const nx = bomb.x + (mdx / mdist) * 1.4 * dt;
+            const ny = bomb.y + (mdy / mdist) * 1.4 * dt;
+            if (this.isWalkableTile(this.grid[Math.floor(ny)]?.[Math.floor(nx)])) {
+              bomb.x = nx;
+              bomb.y = ny;
+              bomb.col = Math.floor(bomb.x);
+              bomb.row = Math.floor(bomb.y);
+            }
+          }
+        }
+      }
+
+      // Volt's Kicked Bomb sliding physics!
+      if (bomb.slideVx !== 0 || bomb.slideVy !== 0) {
+        const nx = bomb.x + bomb.slideVx * dt;
+        const ny = bomb.y + bomb.slideVy * dt;
+        const nc = Math.floor(nx + Math.sign(bomb.slideVx) * 0.35);
+        const nr = Math.floor(ny + Math.sign(bomb.slideVy) * 0.35);
+        const blockedByWall = !this.isWalkableTile(this.grid[nr]?.[nc]);
+        const blockedByBomb = this.bombs.some((other) => other.id !== bomb.id && other.col === nc && other.row === nr);
+        const hitEnemy = this.actors.some(
+          (a) => a.alive && a.id !== bomb.ownerId && Math.hypot(a.x - nx, a.y - ny) < 0.55
+        );
+        if (blockedByWall || blockedByBomb || hitEnemy) {
+          bomb.slideVx = 0;
+          bomb.slideVy = 0;
+          bomb.col = Math.floor(bomb.x);
+          bomb.row = Math.floor(bomb.y);
+          bomb.x = bomb.col + 0.5;
+          bomb.y = bomb.row + 0.5;
+          if (hitEnemy) bomb.fuse = Math.min(bomb.fuse, 0.2);
+        } else {
+          bomb.x = nx;
+          bomb.y = ny;
+          bomb.col = Math.floor(bomb.x);
+          bomb.row = Math.floor(bomb.y);
+        }
+      }
+
       if (bomb.passableByOwner) {
         const owner = this.actors.find((a) => a.id === bomb.ownerId);
         if (owner) {
-          const dist = Math.hypot(owner.x - (bomb.col + 0.5), owner.y - (bomb.row + 0.5));
+          const dist = Math.hypot(owner.x - bomb.x, owner.y - bomb.y);
           if (dist > 0.78) bomb.passableByOwner = false;
         }
       }
@@ -1381,14 +1635,16 @@ export class BomberGameEngine {
       actor.facingY = my;
     }
 
-    // Natural WATER tile slows walking speed smoothly!
+    // Natural WATER & Frost Freeze slow walking speed smoothly!
     const curTile = this.grid[Math.floor(actor.y)]?.[Math.floor(actor.x)];
     const waterMul = curTile === TileType.WATER ? 0.62 : 1;
-    const effSpeed = actor.speed * waterMul;
+    const freezeMul = actor.freezeTimer > 0 ? 0.45 : 1;
+    const effSpeed = actor.speed * waterMul * freezeMul;
 
     const targetVx = mx * effSpeed;
     const targetVy = my * effSpeed;
-    const grip = this.activeMap === 'SNOW' ? tuning.iceGrip : 22;
+    const onIce = this.activeMap === 'SNOW' || curTile === TileType.ICE_PATCH;
+    const grip = onIce ? tuning.iceGrip : 22;
     const blend = 1 - Math.exp(-grip * dt);
     actor.vx += (targetVx - actor.vx) * blend;
     actor.vy += (targetVy - actor.vy) * blend;
@@ -1524,7 +1780,20 @@ export class BomberGameEngine {
         if (!this.isWalkableTile(this.grid[row][col])) return true;
 
         const bomb = this.bombs.find((b) => b.col === col && b.row === row);
-        if (bomb && !(bomb.ownerId === actor.id && bomb.passableByOwner)) return true;
+        if (bomb && !(bomb.ownerId === actor.id && bomb.passableByOwner)) {
+          // VOLT HERO SKILL: Kick Bomb down the lane!
+          if (actor.isPlayer && actor.heroId === 'VOLT' && bomb.slideVx === 0 && bomb.slideVy === 0) {
+            const kdx = Math.abs(actor.facingX) >= Math.abs(actor.facingY) ? Math.sign(actor.facingX) : 0;
+            const kdy = kdx === 0 ? Math.sign(actor.facingY) : 0;
+            if (kdx !== 0 || kdy !== 0) {
+              bomb.slideVx = kdx * 7.4;
+              bomb.slideVy = kdy * 7.4;
+              this.sound.playClick();
+              this.spawnPopup(bomb.x, bomb.y - 0.4, 'KICK!', '#00f5ff');
+            }
+          }
+          return true;
+        }
       }
     }
     return false;
@@ -1537,6 +1806,12 @@ export class BomberGameEngine {
     if (!this.isWalkableTile(this.grid[row]?.[col])) return false;
     if (this.bombs.some((b) => b.col === col && b.row === row)) return false;
 
+    const isSpeedBlitz = this.gameMode === 'RANKED' && this.saveData.rankedModifier === 'SPEED_BLITZ';
+    const isRemote = actor.isPlayer && actor.heroId === 'GEAR';
+    const isFrost = actor.isPlayer && actor.heroId === 'FROST';
+    const baseFuse = isSpeedBlitz ? 1.45 : actor.isPlayer && actor.heroId === 'PYRO' ? 1.85 : 2.2;
+    const finalFuse = isRemote ? 8.5 : baseFuse;
+
     actor.activeBombs += 1;
     actor.squashX = 1.24;
     actor.squashY = 0.78;
@@ -1546,10 +1821,16 @@ export class BomberGameEngine {
       ownerId: actor.id,
       col,
       row,
-      fuse: 2.2,
-      maxFuse: 2.2,
-      range: Math.min(MAX_FLAME_RANGE, actor.flameRange), // Strict max 3-tile cap!
-      style: actor.bombStyle,
+      x: col + 0.5,
+      y: row + 0.5,
+      slideVx: 0,
+      slideVy: 0,
+      fuse: finalFuse,
+      maxFuse: finalFuse,
+      range: Math.min(MAX_FLAME_RANGE, actor.flameRange),
+      style: isFrost ? 'WATER' : actor.bombStyle,
+      isRemote,
+      isFrost,
       passableByOwner: true,
     });
     return true;
@@ -1565,10 +1846,20 @@ export class BomberGameEngine {
 
     const spec = BOMB_STYLES.find((s) => s.kind === bomb.style) || BOMB_STYLES[0];
     this.sound.playExplosion();
-    this.shakeTimer = 0.18;
-    this.shakeIntensity = 5;
+    this.shakeTimer = 0.22;
+    this.shakeIntensity = 6;
 
-    this.addFlameCell(bomb.col, bomb.row, true, bomb.style, 'CORE', false);
+    // Expanding Elemental Shockwave Ring!
+    this.shockwaves.push({
+      x: bomb.col + 0.5,
+      y: bomb.row + 0.5,
+      color: bomb.isFrost ? '#bae6fd' : spec.particleColor,
+      age: 0,
+      maxAge: 0.36,
+      maxRadius: Math.min(MAX_FLAME_RANGE, bomb.range) + 0.6,
+    });
+
+    this.addFlameCell(bomb.col, bomb.row, true, bomb.style, 'CORE', false, bomb.isFrost);
     this.spawnBurst(bomb.col + 0.5, bomb.row + 0.5, spec.particleColor, 14);
 
     const dirs: Array<[number, number]> = [
@@ -1588,19 +1879,46 @@ export class BomberGameEngine {
         const tile = this.grid[r][c];
         if (tile === TileType.SOLID) break;
 
-        const isEnd = step === clampedRange || tile === TileType.CRATE;
-        this.addFlameCell(c, r, false, bomb.style, dirAxis, isEnd);
+        const isEnd = step === clampedRange || tile === TileType.CRATE || tile === TileType.TNT;
+        this.addFlameCell(c, r, false, bomb.style, dirAxis, isEnd, bomb.isFrost);
 
         const chained = this.bombs.find((b) => b.col === c && b.row === r);
         if (chained) chained.fuse = 0;
 
+        if (tile === TileType.TNT) {
+          this.grid[r][c] = TileType.EMPTY;
+          this.detonateTnt(c, r);
+          break;
+        }
+
         if (tile === TileType.CRATE) {
           this.grid[r][c] = TileType.EMPTY;
-          this.spawnBurst(c + 0.5, r + 0.5, spec.particleColor, 9);
+          this.spawnBurst(c + 0.5, r + 0.5, spec.particleColor, 8);
+          this.spawnDebris(c + 0.5, r + 0.5, '#d97706', 7);
           if (owner?.isPlayer) this.addScore(50);
           this.maybeSpawnPowerUp(c, r);
           break;
         }
+      }
+    }
+  }
+
+  private detonateTnt(tc: number, tr: number): void {
+    this.shakeTimer = 0.3;
+    this.shakeIntensity = 9;
+    this.shockwaves.push({ x: tc + 0.5, y: tr + 0.5, color: '#ef4444', age: 0, maxAge: 0.42, maxRadius: 2.6 });
+    this.spawnDebris(tc + 0.5, tr + 0.5, '#ef4444', 10);
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const c = tc + dc;
+        const r = tr + dr;
+        if (r < 1 || r >= this.rows - 1 || c < 1 || c >= this.cols - 1) continue;
+        if (this.grid[r][c] === TileType.SOLID) continue;
+        if (this.grid[r][c] === TileType.CRATE) {
+          this.grid[r][c] = TileType.EMPTY;
+          this.maybeSpawnPowerUp(c, r);
+        }
+        this.addFlameCell(c, r, dc === 0 && dr === 0, 'FIRE', 'CORE', true, false);
       }
     }
   }
@@ -1611,7 +1929,8 @@ export class BomberGameEngine {
     isCore: boolean,
     style: BombStyleKind,
     dir: FlameDir,
-    isEnd: boolean
+    isEnd: boolean,
+    isFrost = false
   ): void {
     const existing = this.flames.find((f) => f.col === col && f.row === row);
     if (existing) {
@@ -1620,8 +1939,115 @@ export class BomberGameEngine {
       existing.dir = existing.isCore ? 'CORE' : dir;
       existing.style = style;
       existing.isEnd = existing.isEnd && isEnd;
+      existing.isFrost = existing.isFrost || isFrost;
     } else {
-      this.flames.push({ col, row, timer: 0.45, maxTimer: 0.45, style, dir, isCore, isEnd });
+      this.flames.push({ col, row, timer: 0.45, maxTimer: 0.45, style, dir, isCore, isEnd, isFrost });
+    }
+  }
+
+  private spawnSkyRainBomb(): void {
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const c = 1 + Math.floor(Math.random() * (this.cols - 2));
+      const r = 1 + Math.floor(Math.random() * (this.rows - 2));
+      if (this.isWalkableTile(this.grid[r]?.[c]) && !this.bombs.some((b) => b.col === c && b.row === r)) {
+        this.bombs.push({
+          id: this.nextEntityId++,
+          ownerId: -1,
+          col: c,
+          row: r,
+          x: c + 0.5,
+          y: r + 0.5,
+          slideVx: 0,
+          slideVy: 0,
+          fuse: 2.3,
+          maxFuse: 2.3,
+          range: 2,
+          style: 'FIRE',
+          isRemote: false,
+          isFrost: false,
+          passableByOwner: false,
+        });
+        this.spawnPopup(c + 0.5, r, '☄ BOMB!', '#f97316');
+        break;
+      }
+    }
+  }
+
+  private fireLaserCells(laser: LaserTrap): void {
+    for (let d = -2; d <= 2; d++) {
+      const c = laser.horizontal ? laser.col + d : laser.col;
+      const r = laser.horizontal ? laser.row : laser.row + d;
+      if (r < 1 || r >= this.rows - 1 || c < 1 || c >= this.cols - 1) continue;
+      if (this.grid[r][c] === TileType.SOLID) continue;
+      this.addFlameCell(c, r, d === 0, 'GALAXY', laser.horizontal ? 'H' : 'V', Math.abs(d) === 2, false);
+    }
+  }
+
+  private updateBossSignatureSkill(boss: Actor, dt: number): void {
+    boss.bossSkillTimer -= dt;
+    if (boss.bossSkillTimer > 0) return;
+
+    if (boss.bossType === 'IRON_GOLEM') {
+      // Bull-rush charge burst!
+      boss.bossSkillTimer = 4.2;
+      boss.hopZ = 0.25;
+      this.spawnBurst(boss.x, boss.y, '#94a3b8', 12);
+      this.spawnPopup(boss.x, boss.y - 0.8, 'GOLEM CHARGE!', '#facc15');
+    } else if (boss.bossType === 'CYBER_MECH') {
+      // Targeted bomb drop near player!
+      boss.bossSkillTimer = 4.6;
+      const player = this.actors.find((a) => a.isPlayer && a.alive);
+      if (player) {
+        const tc = Math.floor(player.x);
+        const tr = Math.floor(player.y);
+        if (this.isWalkableTile(this.grid[tr]?.[tc]) && !this.bombs.some((b) => b.col === tc && b.row === tr)) {
+          this.bombs.push({
+            id: this.nextEntityId++,
+            ownerId: boss.id,
+            col: tc,
+            row: tr,
+            x: tc + 0.5,
+            y: tr + 0.5,
+            slideVx: 0,
+            slideVy: 0,
+            fuse: 2.3,
+            maxFuse: 2.3,
+            range: 2,
+            style: 'LIGHTNING',
+            isRemote: false,
+            isFrost: false,
+            passableByOwner: false,
+          });
+          this.spawnPopup(boss.x, boss.y - 0.8, 'MISSILE LOCK!', '#00f5ff');
+        }
+      }
+    } else if (boss.bossType === 'LAVA_DRAGON') {
+      // 3-way fire breath burst!
+      boss.bossSkillTimer = 4.4;
+      const bc = Math.floor(boss.x);
+      const br = Math.floor(boss.y);
+      for (const [dc, dr] of [
+        [0, 1],
+        [-1, 1],
+        [1, 1],
+      ]) {
+        const c = bc + dc;
+        const r = br + dr;
+        if (this.isWalkableTile(this.grid[r]?.[c])) {
+          this.addFlameCell(c, r, false, 'FIRE', 'V', true, false);
+        }
+      }
+      this.spawnPopup(boss.x, boss.y - 0.8, 'DRAGON BREATH!', '#fb923c');
+    } else if (boss.bossType === 'VOID_EMPEROR') {
+      // Teleport + carpet bomb!
+      boss.bossSkillTimer = 5.0;
+      const safe = this.findSafeReviveTile();
+      this.spawnBurst(boss.x, boss.y, '#a855f7', 14);
+      boss.x = safe[0] + 0.5;
+      boss.y = safe[1] + 0.5;
+      this.dropBomb(boss);
+      this.spawnBurst(boss.x, boss.y, '#fcee0a', 14);
+      this.spawnPopup(boss.x, boss.y - 0.8, 'VOID WARP!', '#e879f9');
     }
   }
 
@@ -1692,8 +2118,12 @@ export class BomberGameEngine {
       if (!actor.alive || actor.invulnTimer > 0) continue;
       const col = Math.floor(actor.x);
       const row = Math.floor(actor.y);
-      const hit = this.flames.some((f) => f.col === col && f.row === row);
-      if (!hit) continue;
+      const hitFlame = this.flames.find((f) => f.col === col && f.row === row);
+      if (!hitFlame) continue;
+
+      if (hitFlame.isFrost && !actor.isPlayer) {
+        actor.freezeTimer = 2.5;
+      }
 
       if (actor.hasShield) {
         actor.hasShield = false;
@@ -2052,8 +2482,14 @@ export class BomberGameEngine {
     const timeBonus = Math.floor(this.timeRemaining) * 5;
     this.addScore(400 + timeBonus);
 
+    const newTier = getTierForScore(this.saveData.highScore);
+    if (newTier !== this.prevTierBeforeRun) {
+      this.rankUpTier = newTier;
+      this.prevTierBeforeRun = newTier;
+    }
+
     if (this.gameMode === 'CAMPAIGN') {
-      if (this.campaignChapter < 6 && this.saveData.unlockedChapters <= this.campaignChapter) {
+      if (this.campaignChapter < 4 && this.saveData.unlockedChapters <= this.campaignChapter) {
         this.saveData.unlockedChapters = this.campaignChapter + 1;
         this.worldJustUnlocked = this.campaignChapter + 1;
       }
@@ -2098,7 +2534,39 @@ export class BomberGameEngine {
     this.popups.push({ x, y, text, color, age: 0, maxAge: 1.15 });
   }
 
+  private spawnDebris(x: number, y: number, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.8;
+      this.debris.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 1.5,
+        rot: Math.random() * 6,
+        vrot: (Math.random() - 0.5) * 14,
+        size: 5 + Math.random() * 4,
+        color,
+        age: 0,
+        maxAge: 0.45 + Math.random() * 0.25,
+      });
+    }
+  }
+
   private updateParticlesAndPopups(dt: number): void {
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      this.shockwaves[i].age += dt;
+      if (this.shockwaves[i].age >= this.shockwaves[i].maxAge) this.shockwaves.splice(i, 1);
+    }
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i];
+      d.age += dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.vy += 8.5 * dt; // Gravity!
+      d.rot += d.vrot * dt;
+      if (d.age >= d.maxAge) this.debris.splice(i, 1);
+    }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.age += dt;
@@ -2126,10 +2594,14 @@ export class BomberGameEngine {
       flames: this.flames,
       powerUps: this.powerUps,
       particles: this.particles,
+      shockwaves: this.shockwaves,
+      debris: this.debris,
       popups: this.popups,
       lavaVents: this.lavaVents,
       portals: this.portals,
       boostPads: this.boostPads,
+      magnetPads: this.magnetPads,
+      laserTraps: this.laserTraps,
       blackHole: this.blackHole,
       useCamera: this.gameMode === 'CAMPAIGN',
       cameraX: this.cameraX,
@@ -2146,6 +2618,12 @@ export class BomberGameEngine {
     const player = this.actors.find((a) => a.isPlayer);
     const boss = this.actors.find((a) => a.isBoss && a.alive);
     const rivalsLeft = this.actors.filter((a) => !a.isPlayer && a.alive).length;
+    const canRemoteDetonate = Boolean(
+      player &&
+        player.alive &&
+        player.heroId === 'GEAR' &&
+        this.bombs.some((b) => b.ownerId === player.id && b.isRemote)
+    );
     this.onHudChange({
       phase: this.phase,
       gameMode: this.gameMode,
@@ -2156,6 +2634,11 @@ export class BomberGameEngine {
       unlockedChapters: this.saveData.unlockedChapters,
       blackHoleUnlocked: this.blackHole?.unlocked ?? false,
       storyBannerText: this.storyBannerText,
+      selectedHero: this.saveData.selectedHero,
+      rankedModifier: this.saveData.rankedModifier,
+      canRemoteDetonate,
+      rankUpTier: this.rankUpTier,
+      bossName: boss ? BOSS_NAMES[boss.bossType] || t('BOSS_BAR_LABEL') : '',
       score: this.score,
       highScore: this.saveData.highScore,
       coins: this.saveData.coins,

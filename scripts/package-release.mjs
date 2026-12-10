@@ -8,15 +8,17 @@ const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 const distDir = path.join(projectRoot, 'dist');
 const outZip = path.join(projectRoot, 'youtube-playable-release.zip');
+const releaseDir = path.join(projectRoot, 'release');
+const releaseZip = path.join(releaseDir, 'boom-arena-chibi-blast.zip');
 
 if (!fs.existsSync(path.join(distDir, 'index.html'))) {
   console.error('[package-release] dist/index.html not found. Run `npm run build` first.');
   process.exit(1);
 }
 
-if (fs.existsSync(outZip)) {
-  fs.unlinkSync(outZip);
-}
+fs.mkdirSync(releaseDir, { recursive: true });
+if (fs.existsSync(outZip)) fs.unlinkSync(outZip);
+if (fs.existsSync(releaseZip)) fs.unlinkSync(releaseZip);
 
 if (process.platform === 'win32') {
   // Compress contents of dist/ directly so index.html is at archive root (not inside dist/)
@@ -41,7 +43,8 @@ if (process.platform === 'win32') {
   execFileSync('zip', ['-r', '-9', outZip, '.'], { cwd: distDir, stdio: 'inherit' });
 }
 
+fs.copyFileSync(outZip, releaseZip);
 const stat = fs.statSync(outZip);
 console.log(
-  `[package-release] Created ${path.basename(outZip)} (${stat.size} bytes / ${(stat.size / (1024 * 1024)).toFixed(4)} MB)`
+  `[package-release] Created ${path.basename(outZip)} & release/${path.basename(releaseZip)} (${stat.size} bytes / ${(stat.size / (1024 * 1024)).toFixed(4)} MB)`
 );

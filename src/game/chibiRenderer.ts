@@ -6,12 +6,16 @@ import {
   BlackHoleExit,
   Bomb,
   BoostPad,
+  DebrisShard,
   FlameCell,
   FloatingPopup,
+  LaserTrap,
   LavaVent,
+  MagnetPad,
   Particle,
   PortalPad,
   PowerUpItem,
+  ShockwaveRing,
   TileType,
 } from './types';
 
@@ -19,16 +23,20 @@ export interface RenderContextState {
   cols: number;
   rows: number;
   grid: TileType[][];
-  fogGrid: number[][] | null; // null = no fog (Ranked); 0=unexplored, 1=explored dim, 2=live visible
+  fogGrid: number[][] | null;
   actors: Actor[];
   bombs: Bomb[];
   flames: FlameCell[];
   powerUps: PowerUpItem[];
   particles: Particle[];
+  shockwaves: ShockwaveRing[];
+  debris: DebrisShard[];
   popups: FloatingPopup[];
   lavaVents: LavaVent[];
   portals: PortalPad[];
   boostPads: BoostPad[];
+  magnetPads: MagnetPad[];
+  laserTraps: LaserTrap[];
   blackHole: BlackHoleExit | null;
   useCamera: boolean;
   cameraX: number;
@@ -239,18 +247,26 @@ export class ChibiRenderer {
           this.drawWaterTile(ctx, px, py, ts, c, r, state.time);
         } else if (tile === TileType.TALL_GRASS) {
           this.drawTallGrassTile(ctx, px, py, ts, c, r, state.time);
+        } else if (tile === TileType.ICE_PATCH) {
+          this.drawIcePatchTile(ctx, px, py, ts);
+        } else if (tile === TileType.CRUMBLE) {
+          this.drawCrumbleTile(ctx, px, py, ts);
         } else if (tile === TileType.SOLID) {
           this.drawSolidBlock(ctx, px, py, ts, pal, state.activeMap);
         } else if (tile === TileType.CRATE) {
           this.drawCrate(ctx, px, py, ts, pal, state.activeMap);
+        } else if (tile === TileType.TNT) {
+          this.drawTntBarrel(ctx, px, py, ts, state.time);
         }
       }
     }
 
     // 1b. Special Map Mechanics + Story Black Hole Portal
     for (const bp of state.boostPads) this.drawBoostPad(ctx, bp, ts, state.time);
+    for (const mp of state.magnetPads) this.drawMagnetPad(ctx, mp, ts, state.time);
     for (const portal of state.portals) this.drawPortalPad(ctx, portal, ts, state.time);
     for (const vent of state.lavaVents) this.drawLavaVent(ctx, vent, ts, state.time);
+    for (const laser of state.laserTraps) this.drawLaserTrap(ctx, laser, ts, state.time);
     if (state.blackHole) this.drawBlackHole(ctx, state.blackHole, ts, state.time);
 
     // 2. Power-Ups (hidden inside unexplored fog!)
@@ -296,7 +312,31 @@ export class ChibiRenderer {
       }
     }
 
-    // 6. Particles
+    // 6. Shockwave Rings + Flying Debris Shards + Particles
+    for (const sw of state.shockwaves) {
+      const ratio = sw.age / sw.maxAge;
+      const rad = (0.35 + ratio * sw.maxRadius) * ts;
+      ctx.globalAlpha = Math.max(0, (1 - ratio) * 0.85);
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = Math.max(1.5, (1 - ratio) * 6);
+      ctx.beginPath();
+      ctx.arc(sw.x * ts, sw.y * ts, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    for (const d of state.debris) {
+      const alpha = Math.max(0, 1 - d.age / d.maxAge);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(d.x * ts, d.y * ts);
+      ctx.rotate(d.rot);
+      ctx.fillStyle = d.color;
+      const s = d.size * (ts / 40);
+      ctx.fillRect(-s * 0.5, -s * 0.35, s, s * 0.7);
+      ctx.restore();
+    }
+
     for (const p of state.particles) {
       const alpha = Math.max(0, 1 - p.age / p.maxAge);
       ctx.globalAlpha = alpha;
@@ -503,6 +543,114 @@ export class ChibiRenderer {
     ctx.beginPath();
     ctx.arc(px + ts * 0.5 + sway * 0.6, py + ts * 0.42, 2.2, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  private drawIcePatchTile(ctx: CanvasRenderingContext2D, px: number, py: number, ts: number): void {
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(px + 1, py + 1, ts - 2, ts - 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px + ts * 0.16, py + ts * 0.32);
+    ctx.lineTo(px + ts * 0.46, py + ts * 0.14);
+    ctx.moveTo(px + ts * 0.54, py + ts * 0.82);
+    ctx.lineTo(px + ts * 0.84, py + ts * 0.58);
+    ctx.stroke();
+  }
+
+  private drawCrumbleTile(ctx: CanvasRenderingContext2D, px: number, py: number, ts: number): void {
+    ctx.fillStyle = 'rgba(255, 42, 133, 0.2)';
+    ctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
+    ctx.strokeStyle = '#ff7eb3';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(px + ts * 0.2, py + ts * 0.2);
+    ctx.lineTo(px + ts * 0.5, py + ts * 0.48);
+    ctx.lineTo(px + ts * 0.8, py + ts * 0.25);
+    ctx.moveTo(px + ts * 0.5, py + ts * 0.48);
+    ctx.lineTo(px + ts * 0.32, py + ts * 0.82);
+    ctx.stroke();
+  }
+
+  private drawTntBarrel(ctx: CanvasRenderingContext2D, x: number, y: number, ts: number, time: number): void {
+    const pad = 2;
+    ctx.fillStyle = '#7f1d1d';
+    this.roundRect(ctx, x + pad, y + pad, ts - pad * 2, ts - pad * 2, 6);
+    ctx.fill();
+
+    ctx.fillStyle = Math.floor(time * 4) % 2 === 0 ? '#dc2626' : '#ef4444';
+    this.roundRect(ctx, x + pad + 2, y + pad + 2, ts - pad * 2 - 4, ts - pad * 2 - 6, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(x + 4, y + ts * 0.32, ts - 8, ts * 0.34);
+
+    ctx.fillStyle = '#7f1d1d';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.max(9, Math.floor(ts * 0.27))}px system-ui, sans-serif`;
+    ctx.fillText('TNT', x + ts * 0.5, y + ts * 0.5);
+  }
+
+  private drawMagnetPad(ctx: CanvasRenderingContext2D, mp: MagnetPad, ts: number, time: number): void {
+    const cx = (mp.col + 0.5) * ts;
+    const cy = (mp.row + 0.5) * ts;
+    const pulse = 0.28 + Math.sin(time * 6) * 0.1;
+    ctx.strokeStyle = `rgba(255, 42, 133, ${pulse + 0.4})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ts * (0.34 + pulse * 0.2), 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ff2a85';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.floor(ts * 0.38)}px system-ui, sans-serif`;
+    ctx.fillText('🧲', cx, cy + 1);
+  }
+
+  private drawLaserTrap(ctx: CanvasRenderingContext2D, laser: LaserTrap, ts: number, time: number): void {
+    const cx = (laser.col + 0.5) * ts;
+    const cy = (laser.row + 0.5) * ts;
+
+    ctx.fillStyle = '#1e1b4b';
+    ctx.beginPath();
+    ctx.arc(cx, cy, ts * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ff2a85';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    if (laser.firing) {
+      ctx.strokeStyle = '#ff2a85';
+      ctx.lineWidth = ts * 0.32;
+      ctx.beginPath();
+      if (laser.horizontal) {
+        ctx.moveTo(cx - ts * 2.4, cy);
+        ctx.lineTo(cx + ts * 2.4, cy);
+      } else {
+        ctx.moveTo(cx, cy - ts * 2.4);
+        ctx.lineTo(cx, cy + ts * 2.4);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = ts * 0.11;
+      ctx.stroke();
+    } else if (laser.timer <= laser.warnDuration) {
+      ctx.strokeStyle = `rgba(255, 42, 133, ${0.4 + Math.sin(time * 24) * 0.35})`;
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (laser.horizontal) {
+        ctx.moveTo(cx - ts * 2.4, cy);
+        ctx.lineTo(cx + ts * 2.4, cy);
+      } else {
+        ctx.moveTo(cx, cy - ts * 2.4);
+        ctx.lineTo(cx, cy + ts * 2.4);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 
   private drawBlackHole(ctx: CanvasRenderingContext2D, bh: BlackHoleExit, ts: number, time: number): void {
@@ -858,11 +1006,20 @@ export class ChibiRenderer {
 
   private drawBomb(ctx: CanvasRenderingContext2D, b: Bomb, ts: number, time: number): void {
     const spec = BOMB_STYLES.find((s) => s.kind === b.style) || BOMB_STYLES[0];
-    const cx = (b.col + 0.5) * ts;
-    const cy = (b.row + 0.52) * ts;
-    const urgency = 1 - b.fuse / b.maxFuse;
+    const cx = b.x * ts;
+    const cy = (b.y + 0.02) * ts;
+    const urgency = b.isRemote ? 0.25 : 1 - b.fuse / b.maxFuse;
     const pulse = 1 + Math.sin(time * (10 + urgency * 20)) * (0.07 + urgency * 0.1);
     const r = ts * 0.35 * pulse;
+
+    // Gear Remote Mine blinking indicator ring
+    if (b.isRemote) {
+      ctx.strokeStyle = Math.floor(time * 8) % 2 === 0 ? '#fcee0a' : '#00f5ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.24, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Ground shadow
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
@@ -1539,6 +1696,17 @@ export class ChibiRenderer {
       ctx.fillRect(-bw / 2, by, bw, bh);
       ctx.fillStyle = '#ef4444';
       ctx.fillRect(-bw / 2 + 1, by + 1, Math.max(0, (bw - 2) * (a.hp / Math.max(1, a.maxHp))), bh - 2);
+    }
+
+    // Frost Freeze Overlay (when chilled by Frost hero!)
+    if (a.freezeTimer > 0) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.36)';
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -ts * 0.04, ts * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
 
     // Shield Bubble Aura

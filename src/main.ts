@@ -1,9 +1,9 @@
 import './styles.css';
 import { SoundEngine } from './audio/soundEngine';
-import { BomberGameEngine } from './game/gameEngine';
-import { BOMB_STYLES, CHIBI_SKINS, HudState, MAX_LIVES, WORLD_THEMES } from './game/types';
+import { BomberGameEngine, OFFICIAL_TIERS } from './game/gameEngine';
+import { BOMB_STYLES, CHIBI_SKINS, HERO_SPECS, HudState, MAX_LIVES, WORLD_THEMES } from './game/types';
 import { t } from './i18n/strings';
-import { ControlScheme, GameMode, YTGameSDKManager } from './sdk/sdkManager';
+import { ControlScheme, GameMode, RankedModifier, YTGameSDKManager } from './sdk/sdkManager';
 
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -26,7 +26,7 @@ function bootstrap(): void {
     </div>
 
     <div id="boss-bar-wrap" class="boss-bar-wrap hidden">
-      <span class="boss-bar-label">👑 ${t('BOSS_BAR_LABEL')}</span>
+      <span id="boss-bar-label" class="boss-bar-label">👑 ${t('BOSS_BAR_LABEL')}</span>
       <div class="boss-bar-track"><div id="boss-bar-fill" class="boss-bar-fill"></div></div>
     </div>
 
@@ -44,10 +44,14 @@ function bootstrap(): void {
         <div id="dpad-down" class="dpad-btn">▼</div>
         <div></div>
       </div>
+      <button id="btn-detonate" class="detonate-action-btn hidden" type="button">
+        <span style="font-size:20px;line-height:1">💥</span>
+        <span>${t('DETONATE_BTN')}</span>
+      </button>
       <button id="btn-bomb" class="bomb-action-btn" type="button">
         <span class="bomb-emoji">💣</span>
         <span id="bomb-btn-label">${t('BOMB_BTN')}</span>
-        <span id="bomb-btn-stats" style="font-size:10px;opacity:0.92">1/5 • ✥1</span>
+        <span id="bomb-btn-stats" style="font-size:10px;opacity:0.92">x1/5 • ✥1/3</span>
       </button>
     </div>
 
@@ -79,9 +83,25 @@ function bootstrap(): void {
               <div id="stage-dots" class="stage-dots"></div>
               <div id="story-preview" class="story-preview-box hidden"></div>
             </div>
+
+            <div id="modifier-section" class="setting-row">
+              <div class="skin-label">${t('MODIFIER_LABEL')}</div>
+              <div id="mod-group" class="mod-strip">
+                <button type="button" class="mod-btn" data-mod="STANDARD">${t('MOD_STANDARD')}</button>
+                <button type="button" class="mod-btn" data-mod="SUDDEN_DEATH">${t('MOD_SUDDEN_DEATH')}</button>
+                <button type="button" class="mod-btn" data-mod="BOMB_RAIN">${t('MOD_BOMB_RAIN')}</button>
+                <button type="button" class="mod-btn" data-mod="FOG_OF_WAR">${t('MOD_FOG_OF_WAR')}</button>
+                <button type="button" class="mod-btn" data-mod="SPEED_BLITZ">${t('MOD_SPEED_BLITZ')}</button>
+              </div>
+            </div>
           </div>
 
           <div id="pane-loadout" class="tab-pane hidden">
+            <div class="setting-row">
+              <div class="skin-label">${t('HERO_LABEL')}</div>
+              <div id="hero-grid" class="hero-grid"></div>
+            </div>
+
             <div class="setting-row">
               <div class="skin-label">${t('BOMB_STYLE_LABEL')}</div>
               <div id="bomb-grid" class="bomb-strip"></div>
@@ -173,6 +193,7 @@ function bootstrap(): void {
       <div class="modal-card">
         <div class="modal-heading">${t('RANK_TITLE')}</div>
         <div id="rank-tier-box" class="rank-tier-box"></div>
+        <div id="rank-podium" class="podium-row"></div>
         <div id="rank-board" class="rank-list"></div>
         <div class="skin-label">${t('RANK_RECENT_BEST')}</div>
         <div id="rank-runs" class="rank-list"></div>
@@ -200,6 +221,7 @@ function bootstrap(): void {
   const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 
   const bossBarWrap = document.getElementById('boss-bar-wrap') as HTMLDivElement;
+  const bossBarLabel = document.getElementById('boss-bar-label') as HTMLSpanElement;
   const bossBarFill = document.getElementById('boss-bar-fill') as HTMLDivElement;
   const storyToast = document.getElementById('story-toast') as HTMLDivElement;
 
@@ -213,6 +235,9 @@ function bootstrap(): void {
   const worldGrid = document.getElementById('world-grid') as HTMLDivElement;
   const stageDots = document.getElementById('stage-dots') as HTMLDivElement;
   const storyPreview = document.getElementById('story-preview') as HTMLDivElement;
+  const modifierSection = document.getElementById('modifier-section') as HTMLDivElement;
+  const modGroup = document.getElementById('mod-group') as HTMLDivElement;
+  const heroGrid = document.getElementById('hero-grid') as HTMLDivElement;
   const bombGrid = document.getElementById('bomb-grid') as HTMLDivElement;
   const ctrlGroup = document.getElementById('ctrl-group') as HTMLDivElement;
   const pauseCtrlGroup = document.getElementById('pause-ctrl-group') as HTMLDivElement;
@@ -223,6 +248,7 @@ function bootstrap(): void {
   const dpadDown = document.getElementById('dpad-down') as HTMLDivElement;
   const dpadLeft = document.getElementById('dpad-left') as HTMLDivElement;
   const dpadRight = document.getElementById('dpad-right') as HTMLDivElement;
+  const btnDetonate = document.getElementById('btn-detonate') as HTMLButtonElement;
   const btnBomb = document.getElementById('btn-bomb') as HTMLButtonElement;
   const bombBtnStats = document.getElementById('bomb-btn-stats') as HTMLSpanElement;
 
@@ -258,6 +284,7 @@ function bootstrap(): void {
 
   const overlayRank = document.getElementById('overlay-rank') as HTMLDivElement;
   const rankTierBox = document.getElementById('rank-tier-box') as HTMLDivElement;
+  const rankPodium = document.getElementById('rank-podium') as HTMLDivElement;
   const rankBoard = document.getElementById('rank-board') as HTMLDivElement;
   const rankRuns = document.getElementById('rank-runs') as HTMLDivElement;
   const btnRankClose = document.getElementById('btn-rank-close') as HTMLButtonElement;
@@ -271,18 +298,20 @@ function bootstrap(): void {
   const renderWorldMap = (hud: HudState): void => {
     worldGrid.innerHTML = '';
     if (hud.gameMode === 'CAMPAIGN') {
-      mapSectionLabel.textContent = 'ELEMENTAL STORY CHAPTERS (FIND 🌀 BLACK HOLE)';
+      mapSectionLabel.textContent = '4 STORY CHAPTERS (4 UNIQUE BOSSES + 🌀 BLACK HOLE)';
       stageDots.style.display = 'none';
+      modifierSection.classList.add('hidden');
       storyPreview.classList.remove('hidden');
       storyPreview.textContent = `${t(`STORY_TITLE_${hud.campaignChapter}`)} — ${t(`STORY_DESC_${hud.campaignChapter}`)}`;
+      worldGrid.style.gridTemplateColumns = 'repeat(4, 1fr)';
 
-      for (let ch = 1; ch <= 6; ch++) {
+      for (let ch = 1; ch <= 4; ch++) {
         const unlocked = ch <= hud.unlockedChapters;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `world-btn${ch === hud.campaignChapter ? ' active' : ''}${unlocked ? '' : ' locked'}`;
         btn.disabled = !unlocked;
-        btn.textContent = unlocked ? `CH.${ch}` : `🔒${ch}`;
+        btn.textContent = unlocked ? `CH.${ch}` : `🔒CH.${ch}`;
         btn.addEventListener('click', () => engine.selectChapter(ch));
         worldGrid.appendChild(btn);
       }
@@ -291,7 +320,9 @@ function bootstrap(): void {
 
     mapSectionLabel.textContent = t('WORLD_LABEL');
     stageDots.style.display = 'flex';
+    modifierSection.classList.remove('hidden');
     storyPreview.classList.add('hidden');
+    worldGrid.style.gridTemplateColumns = 'repeat(6, 1fr)';
 
     for (let w = 1; w <= WORLD_THEMES.length; w++) {
       const unlocked = w <= hud.unlockedWorlds;
@@ -312,6 +343,41 @@ function bootstrap(): void {
       dot.className = `stage-dot${isCleared ? ' cleared' : ''}${isCurrent ? ' current' : ''}${s === 9 ? ' boss' : ''}`;
       dot.textContent = s === 9 ? '👑' : String(s);
       stageDots.appendChild(dot);
+    }
+  };
+
+  const renderHeroButtons = (): void => {
+    const save = engine.getSaveData();
+    heroGrid.innerHTML = '';
+    for (const h of HERO_SPECS) {
+      const unlocked = save.unlockedHeroes.includes(h.id);
+      const selected = save.selectedHero === h.id;
+      const canBuy = save.coins >= h.cost;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `hero-card${selected ? ' selected' : ''}`;
+      btn.innerHTML = `
+        <div class="hero-head">
+          <span>${h.icon} ${h.name}</span>
+          ${
+            unlocked
+              ? `<span style="font-size:9px;color:#4ade80">${selected ? 'ACTIVE' : 'READY'}</span>`
+              : canBuy
+                ? `<span style="font-size:10px;color:#fcee0a">🪙 ${h.cost}</span>`
+                : `<span class="skin-ad-tag">▶ AD</span>`
+          }
+        </div>
+        <div class="hero-skill">${h.skillShort}</div>
+      `;
+      btn.addEventListener('click', () => {
+        if (unlocked || canBuy) {
+          engine.selectOrBuyHero(h.id);
+        } else {
+          void engine.unlockHeroWithAd(h.id);
+        }
+      });
+      heroGrid.appendChild(btn);
     }
   };
 
@@ -409,8 +475,11 @@ function bootstrap(): void {
     const showBossBar = hud.phase === 'PLAYING' && hud.bossMaxHp > 0 && hud.bossHp > 0;
     bossBarWrap.classList.toggle('hidden', !showBossBar);
     if (showBossBar) {
+      bossBarLabel.textContent = `👑 ${hud.bossName || t('BOSS_BAR_LABEL')}`;
       bossBarFill.style.width = `${Math.max(0, (hud.bossHp / hud.bossMaxHp) * 100)}%`;
     }
+
+    btnDetonate.classList.toggle('hidden', !hud.canRemoteDetonate);
 
     const showStory = hud.phase === 'PLAYING' && !showBossBar && hud.storyBannerText.length > 0;
     storyToast.classList.toggle('hidden', !showStory);
@@ -426,6 +495,9 @@ function bootstrap(): void {
 
     modeGroup.querySelectorAll<HTMLButtonElement>('button[data-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.mode === hud.gameMode);
+    });
+    modGroup.querySelectorAll<HTMLButtonElement>('button[data-mod]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mod === hud.rankedModifier);
     });
     [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
       grp.querySelectorAll<HTMLButtonElement>('button[data-ctrl]').forEach((b) => {
@@ -443,6 +515,7 @@ function bootstrap(): void {
       btnBonusAd.disabled = hud.bonusSlotActive || hud.adBusy;
       btnLifeAd.disabled = hud.lives >= MAX_LIVES || hud.adBusy;
       renderWorldMap(hud);
+      renderHeroButtons();
       renderBombButtons();
       renderSkinButtons();
     }
@@ -455,8 +528,13 @@ function bootstrap(): void {
             ? `👑 ${t('BOSS_DEFEATED')}`
             : t('STAGE_CLEAR');
       btnNextStage.textContent = hud.gameMode === 'CAMPAIGN' ? t('NEXT_CHAPTER') : t('NEXT_STAGE');
-      if (hud.worldJustUnlocked) {
-        unlockBanner.textContent = `🎉 ${t('WORLD_UNLOCKED', { name: t(`WORLD_${hud.worldJustUnlocked}`) })}`;
+      if (hud.rankUpTier) {
+        unlockBanner.textContent = t('RANK_UP_BANNER', { tier: hud.rankUpTier });
+        unlockBanner.classList.remove('hidden');
+      } else if (hud.worldJustUnlocked) {
+        const unlockName =
+          hud.gameMode === 'CAMPAIGN' ? `CH.${hud.worldJustUnlocked}` : t(`WORLD_${hud.worldJustUnlocked}`);
+        unlockBanner.textContent = `🎉 ${t('WORLD_UNLOCKED', { name: unlockName })}`;
         unlockBanner.classList.remove('hidden');
       } else {
         unlockBanner.classList.add('hidden');
@@ -477,22 +555,12 @@ function bootstrap(): void {
 
   engine = new BomberGameEngine(canvas, sdk, sound, syncHud);
 
-  const RANK_TIERS = [
-    { name: 'ROOKIE', min: 0 },
-    { name: 'BRONZE', min: 1000 },
-    { name: 'SILVER', min: 2500 },
-    { name: 'GOLD', min: 5000 },
-    { name: 'PLATINUM', min: 9000 },
-    { name: 'BOMBER ACE', min: 15000 },
-  ];
-
   const AI_CHAMPIONS = [
-    { name: 'Sky Bot', score: 1200, color: '#06b6d4' },
-    { name: 'Frost Bot', score: 2800, color: '#60a5fa' },
-    { name: 'Blaze Bot', score: 4800, color: '#f97316' },
-    { name: 'Cyber Bot', score: 7500, color: '#8b5cf6' },
-    { name: 'Nova Ace', score: 11000, color: '#ec4899' },
-    { name: 'Grand Ace', score: 16000, color: '#dc2626' },
+    { name: 'Iron Golem', score: 1500, color: '#94a3b8' },
+    { name: 'Volt Ace', score: 3200, color: '#00f5ff' },
+    { name: 'Cyber-Mech', score: 5600, color: '#8b5cf6' },
+    { name: 'Lava Dragon', score: 9200, color: '#f97316' },
+    { name: 'Void Emperor', score: 15000, color: '#ff2a85' },
   ];
 
   const openRankingsModal = (): void => {
@@ -501,11 +569,11 @@ function bootstrap(): void {
     const skin = CHIBI_SKINS.find((s) => s.id === save.selectedColor) || CHIBI_SKINS[0];
 
     let tierIdx = 0;
-    for (let i = 0; i < RANK_TIERS.length; i++) {
-      if (save.highScore >= RANK_TIERS[i].min) tierIdx = i;
+    for (let i = 0; i < OFFICIAL_TIERS.length; i++) {
+      if (save.highScore >= OFFICIAL_TIERS[i].min) tierIdx = i;
     }
-    const curTier = RANK_TIERS[tierIdx];
-    const nextTier = RANK_TIERS[tierIdx + 1];
+    const curTier = OFFICIAL_TIERS[tierIdx];
+    const nextTier = OFFICIAL_TIERS[tierIdx + 1];
     const pct = nextTier
       ? Math.min(100, Math.round(((save.highScore - curTier.min) / (nextTier.min - curTier.min)) * 100))
       : 100;
@@ -524,12 +592,28 @@ function bootstrap(): void {
       { name: t('RANK_YOU'), score: save.highScore, color: skin.helmet, isYou: true },
     ].sort((a, b) => b.score - a.score);
 
+    // Top-3 Ranking Podium (#2 left, #1 center tallest, #3 right!)
+    const top3 = [entries[1], entries[0], entries[2]];
+    const medals = ['🥈 #2', '🥇 #1', '🥉 #3'];
+    rankPodium.innerHTML = top3
+      .map(
+        (e, i) => `
+      <div class="podium-col${i === 1 ? ' first' : ''}">
+        <span>${medals[i]}</span>
+        <span class="rank-dot" style="background:${e.color}"></span>
+        <span style="color:${e.isYou ? '#fcee0a' : '#e2e8f0'}">${e.name}</span>
+        <span style="color:#00f5ff">${e.score.toLocaleString()}</span>
+      </div>`
+      )
+      .join('');
+
     rankBoard.innerHTML = entries
+      .slice(3)
       .map(
         (e, idx) => `
       <div class="rank-item${e.isYou ? ' is-you' : ''}">
         <span class="rank-left">
-          <span>#${idx + 1}</span>
+          <span>#${idx + 4}</span>
           <span class="rank-dot" style="background:${e.color}"></span>
           <span>${e.name}</span>
         </span>
@@ -608,6 +692,16 @@ function bootstrap(): void {
     if (btn?.dataset.mode) engine.setGameMode(btn.dataset.mode as GameMode);
   });
 
+  modGroup.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-mod]');
+    if (btn?.dataset.mod) engine.setRankedModifier(btn.dataset.mod as RankedModifier);
+  });
+
+  btnDetonate.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    engine.triggerRemoteDetonate();
+  });
+
   [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
     grp.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-ctrl]');
@@ -659,6 +753,10 @@ function bootstrap(): void {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     if (e.code === 'Space' || e.code === 'Enter') {
       if (!e.repeat) engine.triggerPlayerBomb();
+      return;
+    }
+    if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (!e.repeat) engine.triggerRemoteDetonate();
       return;
     }
     if (e.code === 'KeyP' || e.code === 'Escape') {

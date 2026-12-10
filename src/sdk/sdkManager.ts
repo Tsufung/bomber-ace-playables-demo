@@ -10,9 +10,12 @@ export type RewardPlacement =
   | 'bonus_slot'
   | 'extra_lives'
   | 'unlock_skin'
-  | 'unlock_bomb';
+  | 'unlock_bomb'
+  | 'unlock_hero';
 export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
 export type GameMode = 'RANKED' | 'CAMPAIGN';
+export type HeroId = 'PYRO' | 'VOLT' | 'GEAR' | 'FROST';
+export type RankedModifier = 'STANDARD' | 'SUDDEN_DEATH' | 'BOMB_RAIN' | 'FOG_OF_WAR' | 'SPEED_BLITZ';
 
 export interface RunRecord {
   score: number;
@@ -27,9 +30,12 @@ export interface PlayerSaveData {
   currentWorld: number;
   currentStage: number;
   unlockedWorlds: number; // 1..6
-  campaignChapter: number; // 1..6
-  unlockedChapters: number; // 1..6
+  campaignChapter: number; // 1..4
+  unlockedChapters: number; // 1..4
   gameMode: GameMode;
+  selectedHero: HeroId;
+  unlockedHeroes: HeroId[];
+  rankedModifier: RankedModifier;
   coins: number;
   lives: number; // 0..5
   lastLifeTs: number;
@@ -51,13 +57,16 @@ export const DEFAULT_SAVE_DATA: PlayerSaveData = {
   campaignChapter: 1,
   unlockedChapters: 1,
   gameMode: 'RANKED',
+  selectedHero: 'PYRO',
+  unlockedHeroes: ['PYRO'],
+  rankedModifier: 'STANDARD',
   coins: 0,
   lives: 5,
   lastLifeTs: 0,
   selectedColor: 0,
   unlockedColors: [0],
-  selectedBombStyle: 0, // Water Bomb default
-  unlockedBombStyles: [0, 1], // Water & Fire unlocked from start!
+  selectedBombStyle: 0,
+  unlockedBombStyles: [0, 1],
   controlScheme: 'BOTH',
   bestRuns: [],
 };
@@ -241,13 +250,24 @@ export class YTGameSDKManager {
             : 0;
         const unlockedChapters =
           typeof parsed.unlockedChapters === 'number'
-            ? Math.min(6, Math.max(1, Math.floor(parsed.unlockedChapters)))
+            ? Math.min(4, Math.max(1, Math.floor(parsed.unlockedChapters)))
             : 1;
         const campaignChapter =
           typeof parsed.campaignChapter === 'number'
             ? Math.min(unlockedChapters, Math.max(1, Math.floor(parsed.campaignChapter)))
             : 1;
         const gameMode: GameMode = parsed.gameMode === 'CAMPAIGN' ? 'CAMPAIGN' : 'RANKED';
+        const validHeroes: HeroId[] = ['PYRO', 'VOLT', 'GEAR', 'FROST'];
+        const unlockedHeroes: HeroId[] = Array.isArray(parsed.unlockedHeroes)
+          ? (Array.from(
+              new Set(['PYRO', ...parsed.unlockedHeroes.filter((h): h is HeroId => validHeroes.includes(h))])
+            ) as HeroId[])
+          : ['PYRO'];
+        const selectedHero: HeroId =
+          parsed.selectedHero && unlockedHeroes.includes(parsed.selectedHero) ? parsed.selectedHero : 'PYRO';
+        const validMods: RankedModifier[] = ['STANDARD', 'SUDDEN_DEATH', 'BOMB_RAIN', 'FOG_OF_WAR', 'SPEED_BLITZ'];
+        const rankedModifier: RankedModifier =
+          parsed.rankedModifier && validMods.includes(parsed.rankedModifier) ? parsed.rankedModifier : 'STANDARD';
         return {
           ...DEFAULT_SAVE_DATA,
           ...parsed,
@@ -258,6 +278,9 @@ export class YTGameSDKManager {
           unlockedChapters,
           campaignChapter,
           gameMode,
+          selectedHero,
+          unlockedHeroes,
+          rankedModifier,
           lives,
           selectedBombStyle,
           unlockedBombStyles,
