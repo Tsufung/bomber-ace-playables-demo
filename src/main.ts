@@ -3,7 +3,7 @@ import { SoundEngine } from './audio/soundEngine';
 import { BomberGameEngine } from './game/gameEngine';
 import { CHIBI_SKINS, HudState } from './game/types';
 import { t } from './i18n/strings';
-import { ControlScheme, DifficultyLevel, YTGameSDKManager } from './sdk/sdkManager';
+import { ControlScheme, DifficultyLevel, MapSelection, YTGameSDKManager } from './sdk/sdkManager';
 
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -42,6 +42,16 @@ function bootstrap(): void {
         <div class="game-title">${t('GAME_TITLE')}</div>
         <div class="game-subtitle">${t('GAME_SUBTITLE')}</div>
         <div id="title-stats" class="stats-row"></div>
+        <div class="setting-row">
+          <div class="skin-label">${t('MAP_LABEL')}</div>
+          <div id="map-group" class="seg-group cols-5">
+            <button type="button" class="seg-btn" data-map="AUTO">${t('MAP_AUTO')}</button>
+            <button type="button" class="seg-btn" data-map="MEADOW">${t('MAP_MEADOW')}</button>
+            <button type="button" class="seg-btn" data-map="ICE">${t('MAP_ICE')}</button>
+            <button type="button" class="seg-btn" data-map="VOLCANO">${t('MAP_VOLCANO')}</button>
+            <button type="button" class="seg-btn" data-map="CYBER">${t('MAP_CYBER')}</button>
+          </div>
+        </div>
         <div class="setting-row">
           <div class="skin-label">${t('DIFFICULTY_LABEL')}</div>
           <div id="diff-group" class="seg-group cols-3">
@@ -128,6 +138,7 @@ function bootstrap(): void {
   const hudTimer = document.getElementById('hud-timer') as HTMLDivElement;
   const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 
+  const mapGroup = document.getElementById('map-group') as HTMLDivElement;
   const diffGroup = document.getElementById('diff-group') as HTMLDivElement;
   const botsGroup = document.getElementById('bots-group') as HTMLDivElement;
   const ctrlGroup = document.getElementById('ctrl-group') as HTMLDivElement;
@@ -192,7 +203,7 @@ function bootstrap(): void {
   const syncHud = (hud: HudState): void => {
     activeControlScheme = hud.controlScheme;
     hudBar.style.visibility = hud.phase === 'TITLE' ? 'hidden' : 'visible';
-    hudStage.textContent = t('STAGE_LABEL', { n: hud.stage });
+    hudStage.textContent = `${t('STAGE_LABEL', { n: hud.stage })} • ${t(`MAP_${hud.activeMap}`)}`;
     hudBots.textContent = `🤖 ${hud.rivalsLeft}`;
     hudScore.textContent = `${t('SCORE_LABEL')} ${hud.score}`;
     hudCoins.textContent = `🪙 ${hud.coins}`;
@@ -210,6 +221,9 @@ function bootstrap(): void {
     overlayGameOver.classList.toggle('hidden', hud.phase !== 'KNOCKED_OUT');
     overlayAd.classList.toggle('hidden', !hud.adBusy);
 
+    mapGroup.querySelectorAll<HTMLButtonElement>('button[data-map]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.map === hud.mapSelection);
+    });
     diffGroup.querySelectorAll<HTMLButtonElement>('button[data-diff]').forEach((b) => {
       b.classList.toggle('active', b.dataset.diff === hud.difficulty);
     });
@@ -256,6 +270,13 @@ function bootstrap(): void {
   btnNextStage.addEventListener('click', () => void engine.nextStage());
   btnReviveAd.addEventListener('click', () => void engine.reviveWithAd());
   btnPlayAgain.addEventListener('click', () => engine.startNewRun());
+
+  mapGroup.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-map]');
+    if (btn?.dataset.map) {
+      engine.setMapSelection(btn.dataset.map as MapSelection);
+    }
+  });
 
   diffGroup.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-diff]');

@@ -7,6 +7,7 @@
 export type RewardPlacement = 'revive' | 'double_coins' | 'bonus_slot';
 export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
 export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
+export type MapSelection = 'AUTO' | 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER';
 
 export interface PlayerSaveData {
   highScore: number;
@@ -17,6 +18,7 @@ export interface PlayerSaveData {
   difficulty: DifficultyLevel;
   botCount: number;
   controlScheme: ControlScheme;
+  mapSelection: MapSelection;
 }
 
 export const DEFAULT_SAVE_DATA: PlayerSaveData = {
@@ -28,6 +30,7 @@ export const DEFAULT_SAVE_DATA: PlayerSaveData = {
   difficulty: 'NORMAL',
   botCount: 4,
   controlScheme: 'BOTH',
+  mapSelection: 'AUTO',
 };
 
 interface YTGameGlobal {
@@ -192,12 +195,21 @@ export class YTGameSDKManager {
           parsed.controlScheme === 'BOTH' || parsed.controlScheme === 'WASD' || parsed.controlScheme === 'ARROWS'
             ? parsed.controlScheme
             : DEFAULT_SAVE_DATA.controlScheme;
+        const mapSelection: MapSelection =
+          parsed.mapSelection === 'AUTO' ||
+          parsed.mapSelection === 'MEADOW' ||
+          parsed.mapSelection === 'ICE' ||
+          parsed.mapSelection === 'VOLCANO' ||
+          parsed.mapSelection === 'CYBER'
+            ? parsed.mapSelection
+            : DEFAULT_SAVE_DATA.mapSelection;
         return {
           ...DEFAULT_SAVE_DATA,
           ...parsed,
           botCount,
           difficulty,
           controlScheme,
+          mapSelection,
           unlockedColors: Array.isArray(parsed.unlockedColors) ? parsed.unlockedColors : [0],
         };
       }

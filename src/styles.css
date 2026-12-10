@@ -339,6 +339,11 @@ body.layout-landscape .bomb-action-btn {
   grid-template-columns: repeat(5, 1fr);
 }
 
+.seg-group.cols-5 .seg-btn {
+  font-size: 10.5px;
+  padding: 7px 2px;
+}
+
 .seg-btn {
   background: rgba(30, 41, 59, 0.9);
   border: 1.5px solid rgba(148, 163, 184, 0.35);

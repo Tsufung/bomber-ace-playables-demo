@@ -4,13 +4,16 @@ import {
   ControlScheme,
   DEFAULT_SAVE_DATA,
   DifficultyLevel,
+  MapSelection,
   PlayerSaveData,
   YTGameSDKManager,
 } from '../sdk/sdkManager';
 import { ChibiRenderer } from './chibiRenderer';
 import {
+  ActiveMapTheme,
   Actor,
   Bomb,
+  BoostPad,
   CHIBI_SKINS,
   FlameCell,
   FloatingPopup,
@@ -18,7 +21,9 @@ import {
   GRID_COLS,
   GRID_ROWS,
   HudState,
+  LavaVent,
   Particle,
+  PortalPad,
   PowerUpItem,
   PowerUpKind,
   TileType,
@@ -48,6 +53,8 @@ const SPAWN_SLOTS: Array<[number, number]> = [
   [6, 5],
 ];
 
+const MAP_ROTATION: ActiveMapTheme[] = ['MEADOW', 'ICE', 'VOLCANO', 'CYBER'];
+
 const DIFFICULTY_TUNING: Record<
   DifficultyLevel,
   {
@@ -57,6 +64,11 @@ const DIFFICULTY_TUNING: Record<
     chaseChance: number;
     bonusBombs: number;
     bonusFlame: number;
+    crateDensity: number;
+    suddenDeathStepSec: number;
+    iceGrip: number;
+    lavaInterval: number;
+    lavaVentCount: number;
   }
 > = {
   EASY: {
@@ -66,6 +78,11 @@ const DIFFICULTY_TUNING: Record<
     chaseChance: 0.35,
     bonusBombs: 0,
     bonusFlame: 0,
+    crateDensity: 0.44,
+    suddenDeathStepSec: 1.75,
+    iceGrip: 7.0,
+    lavaInterval: 6.2,
+    lavaVentCount: 2,
   },
   NORMAL: {
     baseSpeed: 2.65,
@@ -74,6 +91,11 @@ const DIFFICULTY_TUNING: Record<
     chaseChance: 0.65,
     bonusBombs: 0,
     bonusFlame: 0,
+    crateDensity: 0.52,
+    suddenDeathStepSec: 1.35,
+    iceGrip: 5.0,
+    lavaInterval: 4.5,
+    lavaVentCount: 3,
   },
   HARD: {
     baseSpeed: 3.15,
@@ -82,6 +104,11 @@ const DIFFICULTY_TUNING: Record<
     chaseChance: 0.88,
     bonusBombs: 1,
     bonusFlame: 1,
+    crateDensity: 0.62,
+    suddenDeathStepSec: 0.95,
+    iceGrip: 3.6,
+    lavaInterval: 3.2,
+    lavaVentCount: 4,
   },
 };
 
@@ -109,6 +136,10 @@ export class BomberGameEngine {
   private powerUps: PowerUpItem[] = [];
   private particles: Particle[] = [];
   private popups: FloatingPopup[] = [];
+  private lavaVents: LavaVent[] = [];
+  private portals: PortalPad[] = [];
+  private boostPads: BoostPad[] = [];
+  private activeMap: ActiveMapTheme = 'MEADOW';
 
   private nextEntityId = 1;
   private time = 0;
@@ -180,6 +211,7 @@ export class BomberGameEngine {
 
     // 3. Load cloud / local save data
     this.saveData = await this.sdk.loadData();
+    this.setupStage(1, false);
     this.applySelectedSkinToPlayer();
 
     // 4. Start loop and notify gameReady()
@@ -362,6 +394,9 @@ export class BomberGameEngine {
     this.saveData.difficulty = level;
     this.sound.playClick();
     void this.sdk.saveData(this.saveData);
+    if (this.phase === 'TITLE') {
+      this.setupStage(1, false);
+    }
     this.emitHud();
   }
 
@@ -382,6 +417,17 @@ export class BomberGameEngine {
     this.saveData.controlScheme = scheme;
     this.sound.playClick();
     void this.sdk.saveData(this.saveData);
+    this.emitHud();
+  }
+
+  public setMapSelection(selection: MapSelection): void {
+    if (this.saveData.mapSelection === selection) return;
+    this.saveData.mapSelection = selection;
+    this.sound.playClick();
+    void this.sdk.saveData(this.saveData);
+    if (this.phase === 'TITLE') {
+      this.setupStage(1, false);
+    }
     this.emitHud();
   }
 
@@ -433,8 +479,17 @@ export class BomberGameEngine {
     this.powerUps = [];
     this.particles = [];
     this.popups = [];
+    this.lavaVents = [];
+    this.portals = [];
+    this.boostPads = [];
 
-    this.timeRemaining = Math.max(85, 125 - (stageNum - 1) * 5);
+    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
+    this.activeMap =
+      this.saveData.mapSelection === 'AUTO'
+        ? MAP_ROTATION[(stageNum - 1) % MAP_ROTATION.length]
+        : this.saveData.mapSelection;
+
+    this.timeRemaining = Math.max(80, 125 - (stageNum - 1) * 5);
     this.suddenDeath = false;
     this.suddenDeathTimer = 0;
     this.suddenDeathPath = this.buildSpiralPath();
@@ -443,13 +498,16 @@ export class BomberGameEngine {
     this.doubleCoinsClaimed = false;
     this.stageCoinsEarned = 0;
 
-    // 1. Build arena grid
+    // 1. Build arena grid (HARD difficulty adds extra tactical choke pillars)
     for (let r = 0; r < GRID_ROWS; r++) {
       const row: TileType[] = [];
       for (let c = 0; c < GRID_COLS; c++) {
         const isBorder = r === 0 || r === GRID_ROWS - 1 || c === 0 || c === GRID_COLS - 1;
         const isPillar = r % 2 === 0 && c % 2 === 0;
-        if (isBorder || isPillar) {
+        const isHardChoke =
+          this.saveData.difficulty === 'HARD' &&
+          ((c === 3 && r === 3) || (c === 9 && r === 3) || (c === 3 && r === 7) || (c === 9 && r === 7));
+        if (isBorder || isPillar || isHardChoke) {
           row.push(TileType.SOLID);
         } else {
           row.push(TileType.EMPTY);
@@ -478,8 +536,54 @@ export class BomberGameEngine {
       }
     }
 
-    // Populate destructible crates
-    const crateDensity = Math.min(0.62, 0.48 + stageNum * 0.02);
+    // Configure biome-specific hazards/gadgets & keep their tiles clear of crates
+    if (this.activeMap === 'VOLCANO') {
+      const ventCandidates: Array<[number, number]> = [
+        [4, 3],
+        [8, 7],
+        [8, 3],
+        [4, 7],
+      ];
+      for (let i = 0; i < Math.min(tuning.lavaVentCount, ventCandidates.length); i++) {
+        const [vc, vr] = ventCandidates[i];
+        safeKeys.add(`${vc},${vr}`);
+        this.lavaVents.push({
+          col: vc,
+          row: vr,
+          timer: 2.2 + i * 1.15,
+          warnDuration: 1.5,
+          eruptDuration: 0.65,
+          erupting: false,
+        });
+      }
+    } else if (this.activeMap === 'CYBER') {
+      const pA: [number, number] = [3, 5];
+      const pB: [number, number] = [9, 5];
+      safeKeys.add(`${pA[0]},${pA[1]}`);
+      safeKeys.add(`${pB[0]},${pB[1]}`);
+      this.portals.push(
+        { col: pA[0], row: pA[1], pairCol: pB[0], pairRow: pB[1], color: '#22d3ee' },
+        { col: pB[0], row: pB[1], pairCol: pA[0], pairRow: pA[1], color: '#a855f7' }
+      );
+
+      const pads: BoostPad[] = [
+        { col: 6, row: 3, dirX: 0, dirY: 1 },
+        { col: 6, row: 7, dirX: 0, dirY: -1 },
+      ];
+      if (this.saveData.difficulty === 'HARD') {
+        pads.push(
+          { col: 4, row: 5, dirX: 1, dirY: 0 },
+          { col: 8, row: 5, dirX: -1, dirY: 0 }
+        );
+      }
+      for (const pad of pads) {
+        safeKeys.add(`${pad.col},${pad.row}`);
+        this.boostPads.push(pad);
+      }
+    }
+
+    // Populate destructible crates scaled by difficulty + stage
+    const crateDensity = Math.min(0.68, tuning.crateDensity + (stageNum - 1) * 0.02);
     for (let r = 1; r < GRID_ROWS - 1; r++) {
       for (let c = 1; c < GRID_COLS - 1; c++) {
         if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`)) {
@@ -507,7 +611,15 @@ export class BomberGameEngine {
       vy: 0,
       facingX: 0,
       facingY: 1,
-      speed: 3.65,
+      renderFacingX: 0,
+      renderFacingY: 1,
+      squashX: 1,
+      squashY: 1,
+      hopZ: 0,
+      scarfPhase: 0,
+      dustTimer: 0,
+      portalCooldown: 0,
+      speed: 3.75,
       maxBombs: 1 + extraBomb,
       activeBombs: 0,
       flameRange: 2 + extraFlame,
@@ -525,7 +637,6 @@ export class BomberGameEngine {
     });
 
     // 3. Spawn 4..8 Rival Chibi Bots tuned by selected Difficulty
-    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
     for (let i = 0; i < rivalCount; i++) {
       const [sc, sr] = SPAWN_SLOTS[i + 1];
       const pal = RIVAL_PALETTES[i % RIVAL_PALETTES.length];
@@ -538,6 +649,14 @@ export class BomberGameEngine {
         vy: 0,
         facingX: 0,
         facingY: 1,
+        renderFacingX: 0,
+        renderFacingY: 1,
+        squashX: 1,
+        squashY: 1,
+        hopZ: 0,
+        scarfPhase: Math.random() * 6,
+        dustTimer: 0,
+        portalCooldown: 0,
         speed: Math.min(3.9, tuning.baseSpeed + (stageNum - 1) * 0.14),
         maxBombs: Math.min(3, 1 + tuning.bonusBombs + (stageNum >= 3 ? 1 : 0)),
         activeBombs: 0,
@@ -605,12 +724,15 @@ export class BomberGameEngine {
       if (a.blinkTimer <= -0.14) {
         a.blinkTimer = 2.0 + Math.random() * 2.8;
       }
+      a.scarfPhase += dt * 4.5;
     }
     this.updateParticlesAndPopups(dt);
   }
 
   private updatePlaying(dt: number): void {
-    // Timer & Sudden Death
+    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
+
+    // Timer & Sudden Death (speed scales with difficulty)
     this.timeRemaining = Math.max(0, this.timeRemaining - dt);
     if (this.timeRemaining <= 25 && !this.suddenDeath) {
       this.suddenDeath = true;
@@ -619,9 +741,26 @@ export class BomberGameEngine {
     }
     if (this.suddenDeath) {
       this.suddenDeathTimer += dt;
-      if (this.suddenDeathTimer >= 1.35) {
+      if (this.suddenDeathTimer >= tuning.suddenDeathStepSec) {
         this.suddenDeathTimer = 0;
         this.dropNextSuddenDeathBlock();
+      }
+    }
+
+    // Update Volcano Lava Vents
+    for (const vent of this.lavaVents) {
+      vent.timer -= dt;
+      if (!vent.erupting && vent.timer <= 0) {
+        vent.erupting = true;
+        vent.timer = vent.eruptDuration;
+        this.addFlameCell(vent.col, vent.row, true);
+        this.spawnBurst(vent.col + 0.5, vent.row + 0.5, '#fb923c', 10);
+      } else if (vent.erupting) {
+        this.addFlameCell(vent.col, vent.row, true);
+        if (vent.timer <= 0) {
+          vent.erupting = false;
+          vent.timer = tuning.lavaInterval + Math.random() * 1.4;
+        }
       }
     }
 
@@ -639,6 +778,9 @@ export class BomberGameEngine {
 
       if (actor.invulnTimer > 0) {
         actor.invulnTimer = Math.max(0, actor.invulnTimer - dt);
+      }
+      if (actor.portalCooldown > 0) {
+        actor.portalCooldown = Math.max(0, actor.portalCooldown - dt);
       }
       actor.blinkTimer -= dt;
       if (actor.blinkTimer <= -0.14) {
@@ -658,6 +800,7 @@ export class BomberGameEngine {
         this.updateRivalAI(actor, dangerSet, dt);
       }
 
+      this.handleSpecialTileEffects(actor, dt);
       this.collectPowerUps(actor);
     }
 
@@ -715,68 +858,152 @@ export class BomberGameEngine {
   }
 
   private moveActor(actor: Actor, dirX: number, dirY: number, dt: number): void {
+    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
     const deadzone = 0.12;
     let mx = Math.abs(dirX) > deadzone ? dirX : 0;
     let my = Math.abs(dirY) > deadzone ? dirY : 0;
 
-    if (mx === 0 && my === 0) {
+    if (mx !== 0 || my !== 0) {
+      const len = Math.hypot(mx, my);
+      if (len > 1) {
+        mx /= len;
+        my /= len;
+      }
+      actor.facingX = mx;
+      actor.facingY = my;
+    }
+
+    // Smooth velocity easing (crisp on normal turf, silky glide on ICE biome)
+    const targetVx = mx * actor.speed;
+    const targetVy = my * actor.speed;
+    const grip = this.activeMap === 'ICE' ? tuning.iceGrip : 18;
+    const blend = 1 - Math.exp(-grip * dt);
+    actor.vx += (targetVx - actor.vx) * blend;
+    actor.vy += (targetVy - actor.vy) * blend;
+
+    if (Math.hypot(actor.vx, actor.vy) < 0.04 && mx === 0 && my === 0) {
       actor.vx = 0;
       actor.vy = 0;
-      return;
     }
 
-    const len = Math.hypot(mx, my);
-    if (len > 1) {
-      mx /= len;
-      my /= len;
-    }
-
-    actor.facingX = mx;
-    actor.facingY = my;
-
-    const stepX = mx * actor.speed * dt;
-    const stepY = my * actor.speed * dt;
+    const stepX = actor.vx * dt;
+    const stepY = actor.vy * dt;
     const prevX = actor.x;
     const prevY = actor.y;
 
     // Move X with corner-assist nudge on Y
-    if (stepX !== 0) {
+    if (Math.abs(stepX) > 0.0001) {
       const nextX = actor.x + stepX;
       if (!this.collidesAt(actor, nextX, actor.y)) {
         actor.x = nextX;
       } else {
         const targetY = Math.floor(actor.y) + 0.5;
         const diffY = targetY - actor.y;
-        if (Math.abs(diffY) > 0.02 && Math.abs(diffY) < 0.45) {
-          const slide = Math.sign(diffY) * Math.min(Math.abs(diffY), actor.speed * dt * 0.9);
+        if (Math.abs(diffY) > 0.02 && Math.abs(diffY) < 0.46) {
+          const slide = Math.sign(diffY) * Math.min(Math.abs(diffY), actor.speed * dt * 0.95);
           if (!this.collidesAt(actor, actor.x, actor.y + slide)) {
             actor.y += slide;
           }
+        } else {
+          actor.vx *= 0.25;
         }
       }
     }
 
     // Move Y with corner-assist nudge on X
-    if (stepY !== 0) {
+    if (Math.abs(stepY) > 0.0001) {
       const nextY = actor.y + stepY;
       if (!this.collidesAt(actor, actor.x, nextY)) {
         actor.y = nextY;
       } else {
         const targetX = Math.floor(actor.x) + 0.5;
         const diffX = targetX - actor.x;
-        if (Math.abs(diffX) > 0.02 && Math.abs(diffX) < 0.45) {
-          const slide = Math.sign(diffX) * Math.min(Math.abs(diffX), actor.speed * dt * 0.9);
+        if (Math.abs(diffX) > 0.02 && Math.abs(diffX) < 0.46) {
+          const slide = Math.sign(diffX) * Math.min(Math.abs(diffX), actor.speed * dt * 0.95);
           if (!this.collidesAt(actor, actor.x + slide, actor.y)) {
             actor.x += slide;
           }
+        } else {
+          actor.vy *= 0.25;
         }
       }
     }
 
-    actor.vx = (actor.x - prevX) / Math.max(dt, 0.001);
-    actor.vy = (actor.y - prevY) / Math.max(dt, 0.001);
-    if (Math.hypot(actor.vx, actor.vy) > 0.2) {
-      actor.walkPhase += dt * 13;
+    // Smooth facing, springy squash/stretch recovery, scarf sway & footstep dust
+    const faceBlend = 1 - Math.exp(-14 * dt);
+    actor.renderFacingX += (actor.facingX - actor.renderFacingX) * faceBlend;
+    actor.renderFacingY += (actor.facingY - actor.renderFacingY) * faceBlend;
+
+    const spring = 1 - Math.exp(-12 * dt);
+    actor.squashX += (1 - actor.squashX) * spring;
+    actor.squashY += (1 - actor.squashY) * spring;
+    actor.hopZ = Math.max(0, actor.hopZ - dt * 1.45);
+
+    const actualSpeed = Math.hypot(actor.x - prevX, actor.y - prevY) / Math.max(dt, 0.001);
+    actor.scarfPhase += dt * (4.5 + actualSpeed * 2.4);
+
+    if (actualSpeed > 0.35) {
+      actor.walkPhase += dt * (9.5 + actualSpeed * 1.4);
+      actor.dustTimer -= dt;
+      if (actor.dustTimer <= 0) {
+        actor.dustTimer = 0.16;
+        const dustColor =
+          this.activeMap === 'ICE'
+            ? 'rgba(224, 242, 254, 0.75)'
+            : this.activeMap === 'CYBER'
+              ? 'rgba(34, 211, 238, 0.55)'
+              : 'rgba(241, 245, 249, 0.65)';
+        this.particles.push({
+          x: actor.x - actor.renderFacingX * 0.18 + (Math.random() - 0.5) * 0.14,
+          y: actor.y + 0.28,
+          vx: -actor.vx * 0.18 + (Math.random() - 0.5) * 0.4,
+          vy: -0.25 - Math.random() * 0.35,
+          size: 2.8 + Math.random() * 1.8,
+          color: dustColor,
+          age: 0,
+          maxAge: 0.28,
+        });
+      }
+    }
+  }
+
+  private handleSpecialTileEffects(actor: Actor, dt: number): void {
+    const col = Math.floor(actor.x);
+    const row = Math.floor(actor.y);
+
+    // Cyber Speed Boost Pads
+    for (const pad of this.boostPads) {
+      if (pad.col === col && pad.row === row) {
+        const pushX = pad.dirX * 3.2 * dt;
+        const pushY = pad.dirY * 3.2 * dt;
+        if (!this.collidesAt(actor, actor.x + pushX, actor.y + pushY)) {
+          actor.x += pushX;
+          actor.y += pushY;
+        }
+      }
+    }
+
+    // Cyber Teleport Portals
+    if (actor.portalCooldown <= 0) {
+      for (const portal of this.portals) {
+        if (portal.col === col && portal.row === row) {
+          const dist = Math.hypot(actor.x - (portal.col + 0.5), actor.y - (portal.row + 0.5));
+          if (dist < 0.34) {
+            this.spawnBurst(actor.x, actor.y, portal.color, 10);
+            actor.x = portal.pairCol + 0.5;
+            actor.y = portal.pairRow + 0.5;
+            actor.portalCooldown = 2.2;
+            actor.squashX = 0.76;
+            actor.squashY = 1.28;
+            actor.hopZ = 0.2;
+            this.spawnBurst(actor.x, actor.y, '#ffffff', 10);
+            if (actor.isPlayer) {
+              this.sound.playPowerUp();
+            }
+            break;
+          }
+        }
+      }
     }
   }
 
@@ -809,6 +1036,9 @@ export class BomberGameEngine {
     if (this.bombs.some((b) => b.col === col && b.row === row)) return false;
 
     actor.activeBombs += 1;
+    actor.squashX = 1.24;
+    actor.squashY = 0.78;
+    actor.hopZ = 0.14;
     this.bombs.push({
       id: this.nextEntityId++,
       ownerId: actor.id,
@@ -926,6 +1156,9 @@ export class BomberGameEngine {
         }
 
         if (actor.isPlayer) {
+          actor.squashX = 0.82;
+          actor.squashY = 1.24;
+          actor.hopZ = 0.18;
           this.sound.playPowerUp();
           this.addScore(100);
           this.spawnPopup(actor.x, actor.y - 0.5, label, '#fef08a');
@@ -968,6 +1201,11 @@ export class BomberGameEngine {
     const danger = new Set<string>();
     for (const f of this.flames) {
       danger.add(`${f.col},${f.row}`);
+    }
+    for (const vent of this.lavaVents) {
+      if (vent.erupting || vent.timer <= vent.warnDuration) {
+        danger.add(`${vent.col},${vent.row}`);
+      }
     }
     const dirs: Array<[number, number]> = [
       [1, 0],
@@ -1190,6 +1428,10 @@ export class BomberGameEngine {
       powerUps: this.powerUps,
       particles: this.particles,
       popups: this.popups,
+      lavaVents: this.lavaVents,
+      portals: this.portals,
+      boostPads: this.boostPads,
+      activeMap: this.activeMap,
       time: this.time,
       tutorialStep: this.phase === 'PLAYING' ? this.tutorialStep : 2,
       shakeX,
@@ -1221,6 +1463,8 @@ export class BomberGameEngine {
       difficulty: this.saveData.difficulty,
       botCount: this.saveData.botCount,
       controlScheme: this.saveData.controlScheme,
+      mapSelection: this.saveData.mapSelection,
+      activeMap: this.activeMap,
     });
   }
 }

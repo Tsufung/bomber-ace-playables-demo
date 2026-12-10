@@ -1,4 +1,6 @@
-import type { ControlScheme, DifficultyLevel } from '../sdk/sdkManager';
+import type { ControlScheme, DifficultyLevel, MapSelection } from '../sdk/sdkManager';
+
+export type ActiveMapTheme = 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER';
 
 export const GRID_COLS = 13;
 export const GRID_ROWS = 11;
@@ -38,6 +40,14 @@ export interface Actor {
   vy: number;
   facingX: number;
   facingY: number;
+  renderFacingX: number;
+  renderFacingY: number;
+  squashX: number;
+  squashY: number;
+  hopZ: number;
+  scarfPhase: number;
+  dustTimer: number;
+  portalCooldown: number;
   speed: number;
   maxBombs: number;
   activeBombs: number;
@@ -102,6 +112,30 @@ export interface FloatingPopup {
   maxAge: number;
 }
 
+export interface LavaVent {
+  col: number;
+  row: number;
+  timer: number;
+  warnDuration: number;
+  eruptDuration: number;
+  erupting: boolean;
+}
+
+export interface PortalPad {
+  col: number;
+  row: number;
+  pairCol: number;
+  pairRow: number;
+  color: string;
+}
+
+export interface BoostPad {
+  col: number;
+  row: number;
+  dirX: number;
+  dirY: number;
+}
+
 export interface HudState {
   phase: GamePhase;
   stage: number;
@@ -123,4 +157,6 @@ export interface HudState {
   difficulty: DifficultyLevel;
   botCount: number;
   controlScheme: ControlScheme;
+  mapSelection: MapSelection;
+  activeMap: ActiveMapTheme;
 }
