@@ -320,6 +320,46 @@ body.layout-landscape .bomb-action-btn {
   border: 2px solid #ffffff;
 }
 
+.setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.seg-group {
+  display: grid;
+  gap: 6px;
+}
+
+.seg-group.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.seg-group.cols-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.seg-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  padding: 7px 4px;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.2);
+  color: #fef08a;
+}
+
+.seg-btn:active {
+  transform: scale(0.95);
+}
+
 .btn {
   width: 100%;
   padding: 13px 16px;

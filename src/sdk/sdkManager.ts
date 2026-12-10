@@ -5,6 +5,8 @@
  */
 
 export type RewardPlacement = 'revive' | 'double_coins' | 'bonus_slot';
+export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
+export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
 
 export interface PlayerSaveData {
   highScore: number;
@@ -12,6 +14,9 @@ export interface PlayerSaveData {
   coins: number;
   selectedColor: number;
   unlockedColors: number[];
+  difficulty: DifficultyLevel;
+  botCount: number;
+  controlScheme: ControlScheme;
 }
 
 export const DEFAULT_SAVE_DATA: PlayerSaveData = {
@@ -20,6 +25,9 @@ export const DEFAULT_SAVE_DATA: PlayerSaveData = {
   coins: 0,
   selectedColor: 0,
   unlockedColors: [0],
+  difficulty: 'NORMAL',
+  botCount: 4,
+  controlScheme: 'BOTH',
 };
 
 interface YTGameGlobal {
@@ -172,9 +180,24 @@ export class YTGameSDKManager {
       }
       if (raw && raw.trim().length > 0) {
         const parsed = JSON.parse(raw) as Partial<PlayerSaveData>;
+        const botCount =
+          typeof parsed.botCount === 'number'
+            ? Math.min(8, Math.max(4, Math.floor(parsed.botCount)))
+            : DEFAULT_SAVE_DATA.botCount;
+        const difficulty: DifficultyLevel =
+          parsed.difficulty === 'EASY' || parsed.difficulty === 'NORMAL' || parsed.difficulty === 'HARD'
+            ? parsed.difficulty
+            : DEFAULT_SAVE_DATA.difficulty;
+        const controlScheme: ControlScheme =
+          parsed.controlScheme === 'BOTH' || parsed.controlScheme === 'WASD' || parsed.controlScheme === 'ARROWS'
+            ? parsed.controlScheme
+            : DEFAULT_SAVE_DATA.controlScheme;
         return {
           ...DEFAULT_SAVE_DATA,
           ...parsed,
+          botCount,
+          difficulty,
+          controlScheme,
           unlockedColors: Array.isArray(parsed.unlockedColors) ? parsed.unlockedColors : [0],
         };
       }

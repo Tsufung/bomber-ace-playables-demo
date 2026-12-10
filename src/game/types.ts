@@ -1,3 +1,5 @@
+import type { ControlScheme, DifficultyLevel } from '../sdk/sdkManager';
+
 export const GRID_COLS = 13;
 export const GRID_ROWS = 11;
 
@@ -118,4 +120,7 @@ export interface HudState {
   paused: boolean;
   adBusy: boolean;
   suddenDeath: boolean;
+  difficulty: DifficultyLevel;
+  botCount: number;
+  controlScheme: ControlScheme;
 }

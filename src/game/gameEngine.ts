@@ -1,6 +1,12 @@
 import { SoundEngine } from '../audio/soundEngine';
 import { t } from '../i18n/strings';
-import { DEFAULT_SAVE_DATA, PlayerSaveData, YTGameSDKManager } from '../sdk/sdkManager';
+import {
+  ControlScheme,
+  DEFAULT_SAVE_DATA,
+  DifficultyLevel,
+  PlayerSaveData,
+  YTGameSDKManager,
+} from '../sdk/sdkManager';
 import { ChibiRenderer } from './chibiRenderer';
 import {
   Actor,
@@ -23,14 +29,61 @@ const RIVAL_PALETTES = [
   { helmet: '#7c3aed', suit: '#8b5cf6', accent: '#f9a8d4' },
   { helmet: '#0891b2', suit: '#06b6d4', accent: '#fef08a' },
   { helmet: '#ea580c', suit: '#f97316', accent: '#ffffff' },
+  { helmet: '#be185d', suit: '#ec4899', accent: '#fde047' },
+  { helmet: '#4f46e5', suit: '#6366f1', accent: '#bae6fd' },
+  { helmet: '#65a30d', suit: '#84cc16', accent: '#fef9c3' },
+  { helmet: '#475569', suit: '#64748b', accent: '#f87171' },
 ];
 
-const SPAWN_CORNERS: Array<[number, number]> = [
+// 9 guaranteed-open spawn pockets (Player at index 0 + up to 8 AI Bots)
+const SPAWN_SLOTS: Array<[number, number]> = [
   [1, 1],
   [GRID_COLS - 2, GRID_ROWS - 2],
   [GRID_COLS - 2, 1],
   [1, GRID_ROWS - 2],
+  [6, 1],
+  [6, GRID_ROWS - 2],
+  [1, 5],
+  [GRID_COLS - 2, 5],
+  [6, 5],
 ];
+
+const DIFFICULTY_TUNING: Record<
+  DifficultyLevel,
+  {
+    baseSpeed: number;
+    reactionInterval: number;
+    bombAggression: number;
+    chaseChance: number;
+    bonusBombs: number;
+    bonusFlame: number;
+  }
+> = {
+  EASY: {
+    baseSpeed: 2.15,
+    reactionInterval: 0.48,
+    bombAggression: 0.28,
+    chaseChance: 0.35,
+    bonusBombs: 0,
+    bonusFlame: 0,
+  },
+  NORMAL: {
+    baseSpeed: 2.65,
+    reactionInterval: 0.3,
+    bombAggression: 0.48,
+    chaseChance: 0.65,
+    bonusBombs: 0,
+    bonusFlame: 0,
+  },
+  HARD: {
+    baseSpeed: 3.15,
+    reactionInterval: 0.17,
+    bombAggression: 0.72,
+    chaseChance: 0.88,
+    bonusBombs: 1,
+    bonusFlame: 1,
+  },
+};
 
 export class BomberGameEngine {
   private canvas: HTMLCanvasElement;
@@ -304,6 +357,34 @@ export class BomberGameEngine {
     this.emitHud();
   }
 
+  public setDifficulty(level: DifficultyLevel): void {
+    if (this.saveData.difficulty === level) return;
+    this.saveData.difficulty = level;
+    this.sound.playClick();
+    void this.sdk.saveData(this.saveData);
+    this.emitHud();
+  }
+
+  public setBotCount(count: number): void {
+    const clamped = Math.min(8, Math.max(4, Math.floor(count)));
+    if (this.saveData.botCount === clamped) return;
+    this.saveData.botCount = clamped;
+    this.sound.playClick();
+    void this.sdk.saveData(this.saveData);
+    if (this.phase === 'TITLE') {
+      this.setupStage(1, false);
+    }
+    this.emitHud();
+  }
+
+  public setControlScheme(scheme: ControlScheme): void {
+    if (this.saveData.controlScheme === scheme) return;
+    this.saveData.controlScheme = scheme;
+    this.sound.playClick();
+    void this.sdk.saveData(this.saveData);
+    this.emitHud();
+  }
+
   public selectOrBuySkin(skinId: number): boolean {
     const skin = CHIBI_SKINS.find((s) => s.id === skinId);
     if (!skin) return false;
@@ -377,16 +458,28 @@ export class BomberGameEngine {
       this.grid.push(row);
     }
 
-    // Reserve safe L-shaped spawn pockets in the 4 corners
+    // Reserve safe escape pockets around every active spawn slot (player + selected bots)
+    const rivalCount = Math.min(8, Math.max(4, this.saveData.botCount));
+    const activeSlots = SPAWN_SLOTS.slice(0, 1 + rivalCount);
     const safeKeys = new Set<string>();
-    for (const [sc, sr] of SPAWN_CORNERS) {
+    for (const [sc, sr] of activeSlots) {
       safeKeys.add(`${sc},${sr}`);
-      safeKeys.add(`${sc + (sc === 1 ? 1 : -1)},${sr}`);
-      safeKeys.add(`${sc},${sr + (sr === 1 ? 1 : -1)}`);
+      for (const [dc, dr] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nc = sc + dc;
+        const nr = sr + dr;
+        if (this.grid[nr]?.[nc] === TileType.EMPTY) {
+          safeKeys.add(`${nc},${nr}`);
+        }
+      }
     }
 
     // Populate destructible crates
-    const crateDensity = Math.min(0.68, 0.54 + stageNum * 0.02);
+    const crateDensity = Math.min(0.62, 0.48 + stageNum * 0.02);
     for (let r = 1; r < GRID_ROWS - 1; r++) {
       for (let c = 1; c < GRID_COLS - 1; c++) {
         if (this.grid[r][c] === TileType.EMPTY && !safeKeys.has(`${c},${r}`)) {
@@ -419,7 +512,7 @@ export class BomberGameEngine {
       activeBombs: 0,
       flameRange: 2 + extraFlame,
       hasShield: false,
-      invulnTimer: 1.4,
+      invulnTimer: 1.5,
       walkPhase: 0,
       blinkTimer: 2.2,
       alive: true,
@@ -431,11 +524,11 @@ export class BomberGameEngine {
       aiTargetDirY: 0,
     });
 
-    // 3. Spawn Rival Chibi Bots (2 on stage 1, 3 on stage 2+)
-    const rivalCount = Math.min(3, 1 + stageNum);
+    // 3. Spawn 4..8 Rival Chibi Bots tuned by selected Difficulty
+    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
     for (let i = 0; i < rivalCount; i++) {
-      const [sc, sr] = SPAWN_CORNERS[i + 1];
-      const pal = RIVAL_PALETTES[(i + stageNum - 1) % RIVAL_PALETTES.length];
+      const [sc, sr] = SPAWN_SLOTS[i + 1];
+      const pal = RIVAL_PALETTES[i % RIVAL_PALETTES.length];
       this.actors.push({
         id: this.nextEntityId++,
         isPlayer: false,
@@ -445,10 +538,10 @@ export class BomberGameEngine {
         vy: 0,
         facingX: 0,
         facingY: 1,
-        speed: Math.min(3.55, 2.55 + stageNum * 0.16),
-        maxBombs: stageNum >= 3 ? 2 : 1,
+        speed: Math.min(3.9, tuning.baseSpeed + (stageNum - 1) * 0.14),
+        maxBombs: Math.min(3, 1 + tuning.bonusBombs + (stageNum >= 3 ? 1 : 0)),
         activeBombs: 0,
-        flameRange: Math.min(4, 2 + Math.floor((stageNum - 1) / 2)),
+        flameRange: Math.min(5, 2 + tuning.bonusFlame + Math.floor((stageNum - 1) / 2)),
         hasShield: false,
         invulnTimer: 0.8,
         walkPhase: Math.random() * 6,
@@ -457,7 +550,7 @@ export class BomberGameEngine {
         helmetColor: pal.helmet,
         suitColor: pal.suit,
         accentColor: pal.accent,
-        aiDecisionTimer: 0.25 + Math.random() * 0.35,
+        aiDecisionTimer: 0.15 + Math.random() * tuning.reactionInterval,
         aiTargetDirX: 0,
         aiTargetDirY: 0,
       });
@@ -899,13 +992,14 @@ export class BomberGameEngine {
   }
 
   private updateRivalAI(bot: Actor, danger: Set<string>, dt: number): void {
+    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
     bot.aiDecisionTimer -= dt;
     const col = Math.floor(bot.x);
     const row = Math.floor(bot.y);
     const inDanger = danger.has(`${col},${row}`);
 
     if (bot.aiDecisionTimer <= 0 || inDanger) {
-      bot.aiDecisionTimer = inDanger ? 0.12 : 0.32 + Math.random() * 0.22;
+      bot.aiDecisionTimer = inDanger ? 0.1 : tuning.reactionInterval + Math.random() * 0.18;
 
       const dirs: Array<[number, number]> = [
         [1, 0],
@@ -936,11 +1030,11 @@ export class BomberGameEngine {
           bot.aiTargetDirY = 0;
         }
       } else {
-        // Check if adjacent to crate or player -> drop bomb safely if escape exists
+        // Check if adjacent to crate or within blast range of player / rival
         const player = this.actors.find((a) => a.isPlayer && a.alive);
         const nearCrate = dirs.some(([dc, dr]) => this.grid[row + dr]?.[col + dc] === TileType.CRATE);
         const nearPlayer =
-          player && Math.hypot(player.x - bot.x, player.y - bot.y) <= Math.max(2.1, bot.flameRange);
+          player && Math.hypot(player.x - bot.x, player.y - bot.y) <= Math.max(2.2, bot.flameRange);
 
         const safeMoves = passable.filter(([dc, dr]) => !danger.has(`${col + dc},${row + dr}`));
 
@@ -948,7 +1042,7 @@ export class BomberGameEngine {
           (nearCrate || nearPlayer) &&
           bot.activeBombs < bot.maxBombs &&
           safeMoves.length >= 2 &&
-          Math.random() < 0.45
+          Math.random() < tuning.bombAggression
         ) {
           if (this.dropBomb(bot)) {
             const esc = safeMoves[Math.floor(Math.random() * safeMoves.length)];
@@ -956,12 +1050,16 @@ export class BomberGameEngine {
             bot.aiTargetDirY = esc[1];
           }
         } else if (safeMoves.length > 0) {
-          // Prefer moving toward power-ups or player
           let bestMove = safeMoves[Math.floor(Math.random() * safeMoves.length)];
-          if (player && Math.random() < 0.65) {
+          // Prefer nearest power-up first on NORMAL/HARD, otherwise hunt player
+          const nearestPu = this.powerUps[0];
+          const targetX = nearestPu && Math.random() < 0.55 ? nearestPu.col + 0.5 : player?.x;
+          const targetY = nearestPu && Math.random() < 0.55 ? nearestPu.row + 0.5 : player?.y;
+
+          if (targetX !== undefined && targetY !== undefined && Math.random() < tuning.chaseChance) {
             let bestDist = Infinity;
             for (const [dc, dr] of safeMoves) {
-              const d = Math.hypot(col + dc + 0.5 - player.x, row + dr + 0.5 - player.y);
+              const d = Math.hypot(col + dc + 0.5 - targetX, row + dr + 0.5 - targetY);
               if (d < bestDist) {
                 bestDist = d;
                 bestMove = [dc, dr];
@@ -1120,6 +1218,9 @@ export class BomberGameEngine {
       paused: this.userPaused || this.systemPaused,
       adBusy: this.adBusy,
       suddenDeath: this.suddenDeath,
+      difficulty: this.saveData.difficulty,
+      botCount: this.saveData.botCount,
+      controlScheme: this.saveData.controlScheme,
     });
   }
 }

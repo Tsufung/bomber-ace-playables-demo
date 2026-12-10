@@ -3,7 +3,7 @@ import { SoundEngine } from './audio/soundEngine';
 import { BomberGameEngine } from './game/gameEngine';
 import { CHIBI_SKINS, HudState } from './game/types';
 import { t } from './i18n/strings';
-import { YTGameSDKManager } from './sdk/sdkManager';
+import { ControlScheme, DifficultyLevel, YTGameSDKManager } from './sdk/sdkManager';
 
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -17,6 +17,7 @@ function bootstrap(): void {
     <div id="hud-bar" class="hud-bar">
       <div class="hud-group">
         <div id="hud-stage" class="hud-pill"></div>
+        <div id="hud-bots" class="hud-pill"></div>
         <div id="hud-score" class="hud-pill"></div>
       </div>
       <div class="hud-group">
@@ -41,6 +42,32 @@ function bootstrap(): void {
         <div class="game-title">${t('GAME_TITLE')}</div>
         <div class="game-subtitle">${t('GAME_SUBTITLE')}</div>
         <div id="title-stats" class="stats-row"></div>
+        <div class="setting-row">
+          <div class="skin-label">${t('DIFFICULTY_LABEL')}</div>
+          <div id="diff-group" class="seg-group cols-3">
+            <button type="button" class="seg-btn" data-diff="EASY">${t('DIFF_EASY')}</button>
+            <button type="button" class="seg-btn" data-diff="NORMAL">${t('DIFF_NORMAL')}</button>
+            <button type="button" class="seg-btn" data-diff="HARD">${t('DIFF_HARD')}</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="skin-label">${t('BOTS_LABEL')}</div>
+          <div id="bots-group" class="seg-group cols-5">
+            <button type="button" class="seg-btn" data-bots="4">4</button>
+            <button type="button" class="seg-btn" data-bots="5">5</button>
+            <button type="button" class="seg-btn" data-bots="6">6</button>
+            <button type="button" class="seg-btn" data-bots="7">7</button>
+            <button type="button" class="seg-btn" data-bots="8">8</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="skin-label">${t('CONTROLS_LABEL')}</div>
+          <div id="ctrl-group" class="seg-group cols-3">
+            <button type="button" class="seg-btn" data-ctrl="BOTH">${t('CTRL_BOTH')}</button>
+            <button type="button" class="seg-btn" data-ctrl="WASD">${t('CTRL_WASD')}</button>
+            <button type="button" class="seg-btn" data-ctrl="ARROWS">${t('CTRL_ARROWS')}</button>
+          </div>
+        </div>
         <div class="skin-picker">
           <div class="skin-label">${t('CHIBI_STYLE')}</div>
           <div id="skin-grid" class="skin-grid"></div>
@@ -53,6 +80,14 @@ function bootstrap(): void {
     <div id="overlay-pause" class="overlay-backdrop hidden">
       <div class="modal-card">
         <div class="modal-heading">${t('PAUSE_TITLE')}</div>
+        <div class="setting-row">
+          <div class="skin-label">${t('CONTROLS_LABEL')}</div>
+          <div id="pause-ctrl-group" class="seg-group cols-3">
+            <button type="button" class="seg-btn" data-ctrl="BOTH">${t('CTRL_BOTH')}</button>
+            <button type="button" class="seg-btn" data-ctrl="WASD">${t('CTRL_WASD')}</button>
+            <button type="button" class="seg-btn" data-ctrl="ARROWS">${t('CTRL_ARROWS')}</button>
+          </div>
+        </div>
         <button id="btn-resume" class="btn btn-primary" type="button">${t('RESUME')}</button>
         <button id="btn-restart" class="btn btn-secondary" type="button">${t('RESTART')}</button>
       </div>
@@ -87,10 +122,16 @@ function bootstrap(): void {
   // DOM References
   const hudBar = document.getElementById('hud-bar') as HTMLDivElement;
   const hudStage = document.getElementById('hud-stage') as HTMLDivElement;
+  const hudBots = document.getElementById('hud-bots') as HTMLDivElement;
   const hudScore = document.getElementById('hud-score') as HTMLDivElement;
   const hudCoins = document.getElementById('hud-coins') as HTMLDivElement;
   const hudTimer = document.getElementById('hud-timer') as HTMLDivElement;
   const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
+
+  const diffGroup = document.getElementById('diff-group') as HTMLDivElement;
+  const botsGroup = document.getElementById('bots-group') as HTMLDivElement;
+  const ctrlGroup = document.getElementById('ctrl-group') as HTMLDivElement;
+  const pauseCtrlGroup = document.getElementById('pause-ctrl-group') as HTMLDivElement;
 
   const touchControls = document.getElementById('touch-controls') as HTMLDivElement;
   const joystickZone = document.getElementById('joystick-zone') as HTMLDivElement;
@@ -146,9 +187,13 @@ function bootstrap(): void {
     }
   };
 
+  let activeControlScheme: ControlScheme = 'BOTH';
+
   const syncHud = (hud: HudState): void => {
+    activeControlScheme = hud.controlScheme;
     hudBar.style.visibility = hud.phase === 'TITLE' ? 'hidden' : 'visible';
     hudStage.textContent = t('STAGE_LABEL', { n: hud.stage });
+    hudBots.textContent = `🤖 ${hud.rivalsLeft}`;
     hudScore.textContent = `${t('SCORE_LABEL')} ${hud.score}`;
     hudCoins.textContent = `🪙 ${hud.coins}`;
 
@@ -164,6 +209,18 @@ function bootstrap(): void {
     overlayClear.classList.toggle('hidden', hud.phase !== 'STAGE_CLEAR');
     overlayGameOver.classList.toggle('hidden', hud.phase !== 'KNOCKED_OUT');
     overlayAd.classList.toggle('hidden', !hud.adBusy);
+
+    diffGroup.querySelectorAll<HTMLButtonElement>('button[data-diff]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.diff === hud.difficulty);
+    });
+    botsGroup.querySelectorAll<HTMLButtonElement>('button[data-bots]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.bots) === hud.botCount);
+    });
+    [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
+      grp.querySelectorAll<HTMLButtonElement>('button[data-ctrl]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.ctrl === hud.controlScheme);
+      });
+    });
 
     if (hud.phase === 'TITLE') {
       titleStats.textContent = `${t('BEST_LABEL')}: ${hud.highScore}  •  🪙 ${hud.coins}`;
@@ -200,18 +257,44 @@ function bootstrap(): void {
   btnReviveAd.addEventListener('click', () => void engine.reviveWithAd());
   btnPlayAgain.addEventListener('click', () => engine.startNewRun());
 
+  diffGroup.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-diff]');
+    if (btn?.dataset.diff) {
+      engine.setDifficulty(btn.dataset.diff as DifficultyLevel);
+    }
+  });
+
+  botsGroup.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-bots]');
+    if (btn?.dataset.bots) {
+      engine.setBotCount(Number(btn.dataset.bots));
+    }
+  });
+
+  [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
+    grp.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-ctrl]');
+      if (btn?.dataset.ctrl) {
+        engine.setControlScheme(btn.dataset.ctrl as ControlScheme);
+      }
+    });
+  });
+
   // ==================== KEYBOARD + MOUSE CONTROLS ====================
   const pressedKeys = new Set<string>();
   let joyX = 0;
   let joyY = 0;
 
   const recomputeMoveInput = (): void => {
+    const allowArrows = activeControlScheme === 'BOTH' || activeControlScheme === 'ARROWS';
+    const allowWasd = activeControlScheme === 'BOTH' || activeControlScheme === 'WASD';
+
     let kx = 0;
     let ky = 0;
-    if (pressedKeys.has('ArrowLeft') || pressedKeys.has('KeyA')) kx -= 1;
-    if (pressedKeys.has('ArrowRight') || pressedKeys.has('KeyD')) kx += 1;
-    if (pressedKeys.has('ArrowUp') || pressedKeys.has('KeyW')) ky -= 1;
-    if (pressedKeys.has('ArrowDown') || pressedKeys.has('KeyS')) ky += 1;
+    if ((allowArrows && pressedKeys.has('ArrowLeft')) || (allowWasd && pressedKeys.has('KeyA'))) kx -= 1;
+    if ((allowArrows && pressedKeys.has('ArrowRight')) || (allowWasd && pressedKeys.has('KeyD'))) kx += 1;
+    if ((allowArrows && pressedKeys.has('ArrowUp')) || (allowWasd && pressedKeys.has('KeyW'))) ky -= 1;
+    if ((allowArrows && pressedKeys.has('ArrowDown')) || (allowWasd && pressedKeys.has('KeyS'))) ky += 1;
 
     if (kx !== 0 || ky !== 0) {
       engine.setMoveInput(kx, ky);
