@@ -57,43 +57,59 @@ function bootstrap(): void {
         <div class="game-subtitle">${t('GAME_SUBTITLE')}</div>
         <div id="title-stats" class="stats-row"></div>
 
-        <div class="setting-row">
-          <div class="skin-label">${t('MODE_LABEL')}</div>
-          <div id="mode-group" class="btn-row">
-            <button type="button" class="seg-btn" data-mode="RANKED">${t('MODE_RANKED')}</button>
-            <button type="button" class="seg-btn" data-mode="CAMPAIGN">${t('MODE_CAMPAIGN')}</button>
+        <div id="cyber-tabs" class="cyber-tabs">
+          <button type="button" class="cyber-tab active" data-tab="play">⚡ PLAY</button>
+          <button type="button" class="cyber-tab" data-tab="loadout">🎨 LOADOUT</button>
+          <button type="button" class="cyber-tab" data-tab="setup">⚙ SETUP</button>
+        </div>
+
+        <div class="modal-scroll">
+          <div id="pane-play" class="tab-pane">
+            <div class="setting-row">
+              <div class="skin-label">${t('MODE_LABEL')}</div>
+              <div id="mode-group" class="btn-row">
+                <button type="button" class="seg-btn" data-mode="RANKED">${t('MODE_RANKED')}</button>
+                <button type="button" class="seg-btn" data-mode="CAMPAIGN">${t('MODE_CAMPAIGN')}</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div id="map-section-label" class="skin-label">${t('WORLD_LABEL')}</div>
+              <div id="world-grid" class="world-grid"></div>
+              <div id="stage-dots" class="stage-dots"></div>
+              <div id="story-preview" class="story-preview-box hidden"></div>
+            </div>
           </div>
-        </div>
 
-        <div class="setting-row">
-          <div id="map-section-label" class="skin-label">${t('WORLD_LABEL')}</div>
-          <div id="world-grid" class="world-grid"></div>
-          <div id="stage-dots" class="stage-dots"></div>
-          <div id="story-preview" class="story-preview-box hidden"></div>
-        </div>
+          <div id="pane-loadout" class="tab-pane hidden">
+            <div class="setting-row">
+              <div class="skin-label">${t('BOMB_STYLE_LABEL')}</div>
+              <div id="bomb-grid" class="bomb-strip"></div>
+            </div>
 
-        <div class="setting-row">
-          <div class="skin-label">${t('BOMB_STYLE_LABEL')}</div>
-          <div id="bomb-grid" class="bomb-strip"></div>
-        </div>
-
-        <div class="setting-row">
-          <div class="skin-label">${t('CONTROLS_LABEL')}</div>
-          <div id="ctrl-group" class="seg-group cols-3">
-            <button type="button" class="seg-btn" data-ctrl="BOTH">${t('CTRL_BOTH')}</button>
-            <button type="button" class="seg-btn" data-ctrl="WASD">${t('CTRL_WASD')}</button>
-            <button type="button" class="seg-btn" data-ctrl="ARROWS">${t('CTRL_ARROWS')}</button>
+            <div class="skin-picker">
+              <div class="skin-label">${t('CHIBI_STYLE')}</div>
+              <div id="skin-grid" class="skin-strip"></div>
+            </div>
           </div>
-        </div>
 
-        <div class="skin-picker">
-          <div class="skin-label">${t('CHIBI_STYLE')}</div>
-          <div id="skin-grid" class="skin-strip"></div>
-        </div>
-
-        <div class="btn-row">
-          <button id="btn-bonus-ad" class="btn btn-reward" type="button">${t('BONUS_SLOT_AD')}</button>
-          <button id="btn-life-ad" class="btn btn-reward" type="button">${t('ADD_LIFE_AD')}</button>
+          <div id="pane-setup" class="tab-pane hidden">
+            <div class="setting-row">
+              <div class="skin-label">${t('CONTROLS_LABEL')}</div>
+              <div id="ctrl-group" class="seg-group cols-3">
+                <button type="button" class="seg-btn" data-ctrl="BOTH">${t('CTRL_BOTH')}</button>
+                <button type="button" class="seg-btn" data-ctrl="WASD">${t('CTRL_WASD')}</button>
+                <button type="button" class="seg-btn" data-ctrl="ARROWS">${t('CTRL_ARROWS')}</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="skin-label">BOOSTERS & LIVES</div>
+              <div class="btn-row">
+                <button id="btn-bonus-ad" class="btn btn-reward" type="button">${t('BONUS_SLOT_AD')}</button>
+                <button id="btn-life-ad" class="btn btn-reward" type="button">${t('ADD_LIFE_AD')}</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="btn-row">
@@ -186,6 +202,11 @@ function bootstrap(): void {
   const bossBarWrap = document.getElementById('boss-bar-wrap') as HTMLDivElement;
   const bossBarFill = document.getElementById('boss-bar-fill') as HTMLDivElement;
   const storyToast = document.getElementById('story-toast') as HTMLDivElement;
+
+  const cyberTabs = document.getElementById('cyber-tabs') as HTMLDivElement;
+  const panePlay = document.getElementById('pane-play') as HTMLDivElement;
+  const paneLoadout = document.getElementById('pane-loadout') as HTMLDivElement;
+  const paneSetup = document.getElementById('pane-setup') as HTMLDivElement;
 
   const modeGroup = document.getElementById('mode-group') as HTMLDivElement;
   const mapSectionLabel = document.getElementById('map-section-label') as HTMLDivElement;
@@ -567,6 +588,19 @@ function bootstrap(): void {
   btnReviveAd.addEventListener('click', () => void engine.reviveWithAd());
   btnPlayAgain.addEventListener('click', () => {
     if (!engine.retryCurrentStage()) overlayNoLives.classList.remove('hidden');
+  });
+
+  cyberTabs.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tab]');
+    const tab = btn?.dataset.tab;
+    if (!tab) return;
+    sound.playClick();
+    cyberTabs.querySelectorAll<HTMLButtonElement>('button[data-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    panePlay.classList.toggle('hidden', tab !== 'play');
+    paneLoadout.classList.toggle('hidden', tab !== 'loadout');
+    paneSetup.classList.toggle('hidden', tab !== 'setup');
   });
 
   modeGroup.addEventListener('click', (e) => {
