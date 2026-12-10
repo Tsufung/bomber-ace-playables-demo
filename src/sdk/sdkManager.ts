@@ -4,15 +4,19 @@
  *   and ad pacing rules (120s initial grace period + 75s interstitial cooldown).
  */
 
-export type RewardPlacement = 'revive' | 'double_coins' | 'bonus_slot' | 'extra_lives' | 'unlock_skin';
-export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
+export type RewardPlacement =
+  | 'revive'
+  | 'double_coins'
+  | 'bonus_slot'
+  | 'extra_lives'
+  | 'unlock_skin'
+  | 'unlock_bomb';
 export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
 
 export interface RunRecord {
   score: number;
   world: number;
   stage: number;
-  difficulty: DifficultyLevel;
 }
 
 export interface PlayerSaveData {
@@ -27,7 +31,8 @@ export interface PlayerSaveData {
   lastLifeTs: number;
   selectedColor: number;
   unlockedColors: number[];
-  difficulty: DifficultyLevel;
+  selectedBombStyle: number;
+  unlockedBombStyles: number[];
   controlScheme: ControlScheme;
   bestRuns: RunRecord[];
 }
@@ -44,7 +49,8 @@ export const DEFAULT_SAVE_DATA: PlayerSaveData = {
   lastLifeTs: 0,
   selectedColor: 0,
   unlockedColors: [0],
-  difficulty: 'NORMAL',
+  selectedBombStyle: 0, // Water Bomb default
+  unlockedBombStyles: [0, 1], // Water & Fire unlocked from start!
   controlScheme: 'BOTH',
   bestRuns: [],
 };
@@ -199,10 +205,6 @@ export class YTGameSDKManager {
       }
       if (raw && raw.trim().length > 0) {
         const parsed = JSON.parse(raw) as Partial<PlayerSaveData>;
-        const difficulty: DifficultyLevel =
-          parsed.difficulty === 'EASY' || parsed.difficulty === 'NORMAL' || parsed.difficulty === 'HARD'
-            ? parsed.difficulty
-            : DEFAULT_SAVE_DATA.difficulty;
         const controlScheme: ControlScheme =
           parsed.controlScheme === 'BOTH' || parsed.controlScheme === 'WASD' || parsed.controlScheme === 'ARROWS'
             ? parsed.controlScheme
@@ -223,15 +225,23 @@ export class YTGameSDKManager {
           typeof parsed.lives === 'number'
             ? Math.min(5, Math.max(0, Math.floor(parsed.lives)))
             : 5;
+        const unlockedBombStyles = Array.isArray(parsed.unlockedBombStyles)
+          ? Array.from(new Set([0, 1, ...parsed.unlockedBombStyles]))
+          : [0, 1];
+        const selectedBombStyle =
+          typeof parsed.selectedBombStyle === 'number' && unlockedBombStyles.includes(parsed.selectedBombStyle)
+            ? parsed.selectedBombStyle
+            : 0;
         return {
           ...DEFAULT_SAVE_DATA,
           ...parsed,
-          difficulty,
           controlScheme,
           unlockedWorlds,
           currentWorld,
           currentStage,
           lives,
+          selectedBombStyle,
+          unlockedBombStyles,
           bestRuns: Array.isArray(parsed.bestRuns) ? parsed.bestRuns.slice(0, 5) : [],
           unlockedColors: Array.isArray(parsed.unlockedColors) ? parsed.unlockedColors : [0],
         };

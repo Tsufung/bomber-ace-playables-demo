@@ -2,6 +2,7 @@ import { t } from '../i18n/strings';
 import {
   ActiveMapTheme,
   Actor,
+  BOMB_STYLES,
   Bomb,
   BoostPad,
   FlameCell,
@@ -484,61 +485,153 @@ export class ChibiRenderer {
   }
 
   private drawBomb(ctx: CanvasRenderingContext2D, b: Bomb, ts: number, time: number): void {
+    const spec = BOMB_STYLES.find((s) => s.kind === b.style) || BOMB_STYLES[0];
     const cx = (b.col + 0.5) * ts;
     const cy = (b.row + 0.52) * ts;
     const urgency = 1 - b.fuse / b.maxFuse;
-    const pulse = 1 + Math.sin(time * (10 + urgency * 20)) * (0.07 + urgency * 0.09);
-    const r = ts * 0.34 * pulse;
+    const pulse = 1 + Math.sin(time * (10 + urgency * 20)) * (0.07 + urgency * 0.1);
+    const r = ts * 0.35 * pulse;
 
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
     ctx.beginPath();
-    ctx.ellipse(cx, cy + r * 0.72, r * 0.92, r * 0.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + r * 0.72, r * 0.9, r * 0.38, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const flashRed = urgency > 0.68 && Math.floor(time * 18) % 2 === 0;
-    const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.12, cx, cy, r);
-    grad.addColorStop(0, flashRed ? '#fca5a5' : '#475569');
-    grad.addColorStop(0.55, flashRed ? '#ef4444' : '#1e293b');
-    grad.addColorStop(1, flashRed ? '#991b1b' : '#020617');
+    const flashUrgent = urgency > 0.72 && Math.floor(time * 18) % 2 === 0;
+
+    if (b.style === 'BUBBLE') {
+      // Translucent iridescent soap bubble with cute wobble!
+      const wobbleX = 1 + Math.sin(time * 11 + b.id) * 0.08;
+      const wobbleY = 1 - Math.sin(time * 11 + b.id) * 0.08;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(wobbleX, wobbleY);
+      const grad = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.08, 0, 0, r);
+      grad.addColorStop(0, 'rgba(255,255,255,0.92)');
+      grad.addColorStop(0.45, flashUrgent ? 'rgba(254,202,202,0.72)' : 'rgba(244,114,182,0.42)');
+      grad.addColorStop(0.82, 'rgba(56,189,248,0.58)');
+      grad.addColorStop(1, 'rgba(192,132,252,0.88)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      // Double glossy bubble highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.35, -r * 0.34, r * 0.24, r * 0.13, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(r * 0.32, r * 0.28, r * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // 3D Glossy Elemental Orb (Water / Fire / Lightning / Slime / Galaxy)
+    const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, flashUrgent ? '#ffffff' : spec.coreColor);
+    grad.addColorStop(0.55, flashUrgent ? '#fef08a' : spec.midColor);
+    grad.addColorStop(1, spec.outerColor);
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = b.style === 'WATER' ? '#0c4a6e' : '#0f172a';
     ctx.stroke();
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(cx - r * 0.22, cy - r * 1.05, r * 0.44, r * 0.24);
-
-    ctx.strokeStyle = '#fde68a';
-    ctx.lineWidth = 2.4;
+    // Specular shine
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
     ctx.beginPath();
-    ctx.moveTo(cx + r * 0.12, cy - r * 0.92);
-    ctx.quadraticCurveTo(cx + r * 0.65, cy - r * 1.32, cx + r * 0.92, cy - r * 0.98);
-    ctx.stroke();
-
-    ctx.fillStyle = Math.floor(time * 26) % 2 === 0 ? '#fef08a' : '#f97316';
-    ctx.beginPath();
-    ctx.arc(cx + r * 0.92, cy - r * 0.98, ts * (0.1 + urgency * 0.04), 0, Math.PI * 2);
+    ctx.ellipse(cx - r * 0.32, cy - r * 0.32, r * 0.25, r * 0.13, -0.5, 0, Math.PI * 2);
     ctx.fill();
+
+    // Style-specific animated flair
+    if (b.style === 'WATER') {
+      // Water balloon tie-knot + rippling blue wave highlight
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.2, cy - r * 0.92);
+      ctx.lineTo(cx, cy - r * 1.18);
+      ctx.lineTo(cx + r * 0.2, cy - r * 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(224,242,254,0.8)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * (1.14 + Math.sin(time * 9) * 0.08), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (b.style === 'LIGHTNING') {
+      // Orbiting electric bolt arcs
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2;
+      const a0 = time * 12;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a0) * r * 0.9, cy + Math.sin(a0) * r * 0.9);
+      ctx.lineTo(cx + Math.cos(a0 + 0.7) * r * 1.28, cy + Math.sin(a0 + 0.7) * r * 1.28);
+      ctx.lineTo(cx + Math.cos(a0 + 1.4) * r * 0.95, cy + Math.sin(a0 + 1.4) * r * 0.95);
+      ctx.stroke();
+    } else if (b.style === 'SLIME') {
+      // Bubbling toxic goo drops
+      const bY = cy - r * 0.65 - ((time * 18 + b.id * 7) % (ts * 0.35));
+      ctx.fillStyle = '#bef264';
+      ctx.beginPath();
+      ctx.arc(cx + r * 0.35, bY, ts * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (b.style === 'GALAXY') {
+      // Tilted cosmic Saturn ring + star
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * 1.28, r * 0.36, -0.35, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // Classic Fire Bomb fuse & sparkling flame wick
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(cx - r * 0.22, cy - r * 1.04, r * 0.44, r * 0.24);
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(cx + r * 0.12, cy - r * 0.92);
+      ctx.quadraticCurveTo(cx + r * 0.65, cy - r * 1.32, cx + r * 0.92, cy - r * 0.98);
+      ctx.stroke();
+      ctx.fillStyle = Math.floor(time * 26) % 2 === 0 ? '#fef08a' : '#f97316';
+      ctx.beginPath();
+      ctx.arc(cx + r * 0.92, cy - r * 0.98, ts * (0.11 + urgency * 0.04), 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   private drawFlame(ctx: CanvasRenderingContext2D, fl: FlameCell, ts: number): void {
+    const spec = BOMB_STYLES.find((s) => s.kind === fl.style) || BOMB_STYLES[0];
     const px = fl.col * ts;
     const py = fl.row * ts;
     const ratio = fl.timer / fl.maxTimer;
     const scale = 0.58 + Math.sin(ratio * Math.PI * 0.75) * 0.45;
     const pad = ((1 - scale) * ts) / 2;
 
-    ctx.fillStyle = `rgba(234, 88, 12, ${Math.min(1, ratio * 1.5)})`;
-    this.roundRect(ctx, px + pad, py + pad, ts - pad * 2, ts - pad * 2, 9);
+    ctx.fillStyle = `${spec.flameOuter}${Math.min(1, ratio * 1.5)})`;
+    this.roundRect(ctx, px + pad, py + pad, ts - pad * 2, ts - pad * 2, fl.style === 'BUBBLE' ? 14 : 9);
     ctx.fill();
 
     const innerPad = pad + ts * 0.16;
-    ctx.fillStyle = `rgba(254, 240, 138, ${Math.min(1, ratio * 1.7)})`;
-    this.roundRect(ctx, px + innerPad, py + innerPad, ts - innerPad * 2, ts - innerPad * 2, 6);
+    ctx.fillStyle = `${spec.flameInner}${Math.min(1, ratio * 1.7)})`;
+    this.roundRect(ctx, px + innerPad, py + innerPad, ts - innerPad * 2, ts - innerPad * 2, fl.style === 'BUBBLE' ? 10 : 6);
     ctx.fill();
+
+    // Extra visual sparkle ring for Bubble & Water splashes
+    if (fl.style === 'BUBBLE' || fl.style === 'WATER') {
+      ctx.strokeStyle = `rgba(255,255,255,${Math.min(0.85, ratio * 1.2)})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(px + ts * 0.5, py + ts * 0.5, ts * (0.28 + (1 - ratio) * 0.16), 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   /**

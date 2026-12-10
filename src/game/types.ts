@@ -1,8 +1,105 @@
-import type { ControlScheme, DifficultyLevel } from '../sdk/sdkManager';
+import type { ControlScheme } from '../sdk/sdkManager';
 
 export type ActiveMapTheme = 'MEADOW' | 'ICE' | 'VOLCANO' | 'CYBER' | 'CRYPT' | 'SKY';
 
 export type ChibiSkinStyle = 'TROOPER' | 'SAMURAI' | 'ROBOT' | 'WITCH' | 'MAGE' | 'GHOST' | 'JET';
+
+export type BombStyleKind = 'WATER' | 'FIRE' | 'BUBBLE' | 'LIGHTNING' | 'SLIME' | 'GALAXY';
+
+export interface BombStyleSpec {
+  id: number;
+  name: string;
+  icon: string;
+  kind: BombStyleKind;
+  coreColor: string;
+  midColor: string;
+  outerColor: string;
+  flameOuter: string;
+  flameInner: string;
+  particleColor: string;
+  cost: number;
+}
+
+export const BOMB_STYLES: BombStyleSpec[] = [
+  {
+    id: 0,
+    name: 'Water',
+    icon: '💧',
+    kind: 'WATER',
+    coreColor: '#e0f2fe',
+    midColor: '#0ea5e9',
+    outerColor: '#0369a1',
+    flameOuter: 'rgba(14, 165, 233, ',
+    flameInner: 'rgba(186, 230, 253, ',
+    particleColor: '#38bdf8',
+    cost: 0,
+  },
+  {
+    id: 1,
+    name: 'Fire',
+    icon: '🔥',
+    kind: 'FIRE',
+    coreColor: '#fef08a',
+    midColor: '#ef4444',
+    outerColor: '#991b1b',
+    flameOuter: 'rgba(234, 88, 12, ',
+    flameInner: 'rgba(254, 240, 138, ',
+    particleColor: '#fb923c',
+    cost: 0,
+  },
+  {
+    id: 2,
+    name: 'Bubble',
+    icon: '🫧',
+    kind: 'BUBBLE',
+    coreColor: '#ffffff',
+    midColor: '#f472b6',
+    outerColor: '#38bdf8',
+    flameOuter: 'rgba(244, 114, 182, ',
+    flameInner: 'rgba(224, 242, 254, ',
+    particleColor: '#f9a8d4',
+    cost: 12,
+  },
+  {
+    id: 3,
+    name: 'Volt',
+    icon: '⚡',
+    kind: 'LIGHTNING',
+    coreColor: '#ffffff',
+    midColor: '#facc15',
+    outerColor: '#ca8a04',
+    flameOuter: 'rgba(250, 204, 21, ',
+    flameInner: 'rgba(254, 252, 232, ',
+    particleColor: '#fde047',
+    cost: 20,
+  },
+  {
+    id: 4,
+    name: 'Slime',
+    icon: '🧪',
+    kind: 'SLIME',
+    coreColor: '#ecfccb',
+    midColor: '#84cc16',
+    outerColor: '#3f6212',
+    flameOuter: 'rgba(132, 204, 22, ',
+    flameInner: 'rgba(217, 249, 157, ',
+    particleColor: '#a3e635',
+    cost: 30,
+  },
+  {
+    id: 5,
+    name: 'Galaxy',
+    icon: '🌌',
+    kind: 'GALAXY',
+    coreColor: '#f5d0fe',
+    midColor: '#9333ea',
+    outerColor: '#3b0764',
+    flameOuter: 'rgba(147, 51, 234, ',
+    flameInner: 'rgba(250, 204, 21, ',
+    particleColor: '#c084fc',
+    cost: 45,
+  },
+];
 
 export const WORLD_THEMES: ActiveMapTheme[] = ['MEADOW', 'ICE', 'VOLCANO', 'CYBER', 'CRYPT', 'SKY'];
 
@@ -46,6 +143,7 @@ export interface Actor {
   hp: number;
   maxHp: number;
   skinStyle: ChibiSkinStyle;
+  bombStyle: BombStyleKind;
   x: number;
   y: number;
   vx: number;
@@ -85,6 +183,7 @@ export interface Bomb {
   fuse: number;
   maxFuse: number;
   range: number;
+  style: BombStyleKind;
   passableByOwner: boolean;
 }
 
@@ -93,6 +192,7 @@ export interface FlameCell {
   row: number;
   timer: number;
   maxTimer: number;
+  style: BombStyleKind;
   isCore: boolean;
 }
 
@@ -173,7 +273,6 @@ export interface HudState {
   paused: boolean;
   adBusy: boolean;
   suddenDeath: boolean;
-  difficulty: DifficultyLevel;
   controlScheme: ControlScheme;
   activeMap: ActiveMapTheme;
 }

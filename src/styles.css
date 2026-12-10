@@ -519,6 +519,37 @@ body.layout-landscape .bomb-action-btn {
   gap: 6px;
 }
 
+.bomb-strip {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+
+.bomb-style-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border: 2px solid rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+  padding: 6px 2px;
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.bomb-style-btn.selected {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.2);
+}
+
+.bomb-style-icon {
+  font-size: 16px;
+  line-height: 1;
+}
+
 .skin-ad-tag {
   font-size: 9px;
   padding: 2px 5px;

@@ -1,17 +1,13 @@
 import { SoundEngine } from '../audio/soundEngine';
 import { t } from '../i18n/strings';
-import {
-  ControlScheme,
-  DEFAULT_SAVE_DATA,
-  DifficultyLevel,
-  PlayerSaveData,
-  YTGameSDKManager,
-} from '../sdk/sdkManager';
+import { ControlScheme, DEFAULT_SAVE_DATA, PlayerSaveData, YTGameSDKManager } from '../sdk/sdkManager';
 import { ChibiRenderer } from './chibiRenderer';
 import {
   ActiveMapTheme,
   Actor,
+  BOMB_STYLES,
   Bomb,
+  BombStyleKind,
   BoostPad,
   CHIBI_SKINS,
   ChibiSkinStyle,
@@ -32,63 +28,24 @@ import {
 
 const LIFE_REGEN_MS = 180_000; // Passive +1 life every 3 minutes
 
-const RIVAL_PALETTES: Array<{ helmet: string; suit: string; accent: string; style: ChibiSkinStyle }> = [
-  { helmet: '#dc2626', suit: '#ef4444', accent: '#fde047', style: 'TROOPER' },
-  { helmet: '#7c3aed', suit: '#8b5cf6', accent: '#f9a8d4', style: 'WITCH' },
-  { helmet: '#0891b2', suit: '#06b6d4', accent: '#fef08a', style: 'ROBOT' },
-  { helmet: '#ea580c', suit: '#f97316', accent: '#ffffff', style: 'SAMURAI' },
-  { helmet: '#be185d', suit: '#ec4899', accent: '#fde047', style: 'MAGE' },
-  { helmet: '#4f46e5', suit: '#6366f1', accent: '#bae6fd', style: 'JET' },
-  { helmet: '#65a30d', suit: '#84cc16', accent: '#fef9c3', style: 'TROOPER' },
-  { helmet: '#e2e8f0', suit: '#f8fafc', accent: '#38bdf8', style: 'GHOST' },
-  { helmet: '#b45309', suit: '#f59e0b', accent: '#fef08a', style: 'SAMURAI' },
-  { helmet: '#475569', suit: '#64748b', accent: '#f87171', style: 'ROBOT' },
+const RIVAL_PALETTES: Array<{
+  helmet: string;
+  suit: string;
+  accent: string;
+  style: ChibiSkinStyle;
+  bomb: BombStyleKind;
+}> = [
+  { helmet: '#dc2626', suit: '#ef4444', accent: '#fde047', style: 'TROOPER', bomb: 'FIRE' },
+  { helmet: '#7c3aed', suit: '#8b5cf6', accent: '#f9a8d4', style: 'WITCH', bomb: 'GALAXY' },
+  { helmet: '#0891b2', suit: '#06b6d4', accent: '#fef08a', style: 'ROBOT', bomb: 'LIGHTNING' },
+  { helmet: '#ea580c', suit: '#f97316', accent: '#ffffff', style: 'SAMURAI', bomb: 'FIRE' },
+  { helmet: '#be185d', suit: '#ec4899', accent: '#fde047', style: 'MAGE', bomb: 'BUBBLE' },
+  { helmet: '#4f46e5', suit: '#6366f1', accent: '#bae6fd', style: 'JET', bomb: 'WATER' },
+  { helmet: '#65a30d', suit: '#84cc16', accent: '#fef9c3', style: 'TROOPER', bomb: 'SLIME' },
+  { helmet: '#e2e8f0', suit: '#f8fafc', accent: '#38bdf8', style: 'GHOST', bomb: 'BUBBLE' },
+  { helmet: '#b45309', suit: '#f59e0b', accent: '#fef08a', style: 'SAMURAI', bomb: 'LIGHTNING' },
+  { helmet: '#475569', suit: '#64748b', accent: '#f87171', style: 'ROBOT', bomb: 'SLIME' },
 ];
-
-const DIFFICULTY_TUNING: Record<
-  DifficultyLevel,
-  {
-    speedMul: number;
-    reactionInterval: number;
-    bombAggression: number;
-    chaseChance: number;
-    crateDensity: number;
-    suddenDeathStepSec: number;
-    iceGrip: number;
-    lavaInterval: number;
-  }
-> = {
-  EASY: {
-    speedMul: 0.85,
-    reactionInterval: 0.46,
-    bombAggression: 0.3,
-    chaseChance: 0.38,
-    crateDensity: 0.44,
-    suddenDeathStepSec: 1.75,
-    iceGrip: 7.2,
-    lavaInterval: 6.0,
-  },
-  NORMAL: {
-    speedMul: 1.0,
-    reactionInterval: 0.3,
-    bombAggression: 0.48,
-    chaseChance: 0.65,
-    crateDensity: 0.52,
-    suddenDeathStepSec: 1.35,
-    iceGrip: 5.0,
-    lavaInterval: 4.4,
-  },
-  HARD: {
-    speedMul: 1.18,
-    reactionInterval: 0.18,
-    bombAggression: 0.72,
-    chaseChance: 0.88,
-    crateDensity: 0.6,
-    suddenDeathStepSec: 0.95,
-    iceGrip: 3.6,
-    lavaInterval: 3.1,
-  },
-};
 
 export class BomberGameEngine {
   private canvas: HTMLCanvasElement;
@@ -485,16 +442,30 @@ export class BomberGameEngine {
     this.emitHud();
   }
 
-  public setDifficulty(level: DifficultyLevel): void {
-    if (this.saveData.difficulty === level) return;
-    this.saveData.difficulty = level;
-    this.sound.playClick();
-    void this.sdk.saveData(this.saveData);
-    if (this.phase === 'TITLE') {
-      this.setupStage(this.world, this.stage, false);
-      this.resize();
-    }
-    this.emitHud();
+  /**
+   * Automatic progressive difficulty starting at a smart, lively Medium level (W1-1)
+   * and escalating smoothly across every Stage & World.
+   */
+  private getAutoTuning(): {
+    botSpeed: number;
+    reactionInterval: number;
+    bombAggression: number;
+    crateDensity: number;
+    suddenDeathStepSec: number;
+    iceGrip: number;
+    lavaInterval: number;
+  } {
+    const levelIdx = (this.world - 1) * 10 + (this.stage - 1); // 0 .. 59
+    const p = Math.min(1, levelIdx / 35); // smooth ramp from smart Medium -> Grandmaster
+    return {
+      botSpeed: 2.85 + p * 0.95, // starts lively at 2.85, scales to 3.80
+      reactionInterval: 0.22 - p * 0.1, // sharp 0.22s -> 0.12s
+      bombAggression: 0.58 + p * 0.28, // active tactical bombing from Stage 1
+      crateDensity: 0.5 + p * 0.12,
+      suddenDeathStepSec: 1.35 - p * 0.42,
+      iceGrip: 5.2 - p * 1.4,
+      lavaInterval: 4.4 - p * 1.3,
+    };
   }
 
   public setControlScheme(scheme: ControlScheme): void {
@@ -503,6 +474,51 @@ export class BomberGameEngine {
     this.sound.playClick();
     void this.sdk.saveData(this.saveData);
     this.emitHud();
+  }
+
+  public selectOrBuyBombStyle(styleId: number): boolean {
+    const spec = BOMB_STYLES.find((b) => b.id === styleId);
+    if (!spec) return false;
+
+    if (this.saveData.unlockedBombStyles.includes(styleId)) {
+      this.saveData.selectedBombStyle = styleId;
+      this.applySelectedSkinToPlayer();
+      this.sound.playClick();
+      void this.sdk.saveData(this.saveData);
+      this.emitHud();
+      return true;
+    }
+
+    if (this.saveData.coins >= spec.cost) {
+      this.saveData.coins -= spec.cost;
+      this.saveData.unlockedBombStyles.push(styleId);
+      this.saveData.selectedBombStyle = styleId;
+      this.applySelectedSkinToPlayer();
+      this.sound.playPowerUp();
+      void this.sdk.saveData(this.saveData);
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  public async unlockBombStyleWithAd(styleId: number): Promise<boolean> {
+    const spec = BOMB_STYLES.find((b) => b.id === styleId);
+    if (!spec || this.adBusy || this.saveData.unlockedBombStyles.includes(styleId)) return false;
+    this.sound.playClick();
+    this.adBusy = true;
+    this.emitHud();
+    const granted = await this.sdk.showRewardedAd('unlock_bomb');
+    this.adBusy = false;
+    if (granted) {
+      this.saveData.unlockedBombStyles.push(styleId);
+      this.saveData.selectedBombStyle = styleId;
+      this.applySelectedSkinToPlayer();
+      this.sound.playPowerUp();
+      void this.sdk.saveData(this.saveData);
+    }
+    this.emitHud();
+    return granted;
   }
 
   public selectOrBuySkin(skinId: number): boolean {
@@ -533,9 +549,11 @@ export class BomberGameEngine {
 
   private applySelectedSkinToPlayer(): void {
     const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
+    const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
     const player = this.actors.find((a) => a.isPlayer);
     if (player) {
       player.skinStyle = skin.style;
+      player.bombStyle = bombSpec.kind;
       player.helmetColor = skin.helmet;
       player.suitColor = skin.suit;
       player.accentColor = skin.accent;
@@ -604,7 +622,7 @@ export class BomberGameEngine {
     this.portals = [];
     this.boostPads = [];
 
-    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
+    const tuning = this.getAutoTuning();
     this.timeRemaining = stageNum === 9 ? 135 : Math.max(85, 115 + Math.floor(cols / 2) * 3);
     this.suddenDeath = false;
     this.suddenDeathTimer = 0;
@@ -708,6 +726,7 @@ export class BomberGameEngine {
 
     // 2. Spawn Player Chibi
     const skin = CHIBI_SKINS.find((s) => s.id === this.saveData.selectedColor) || CHIBI_SKINS[0];
+    const bombSpec = BOMB_STYLES.find((b) => b.id === this.saveData.selectedBombStyle) || BOMB_STYLES[0];
     const extraBomb = applyBonus && this.bonusSlotActive ? 1 : 0;
     const extraFlame = applyBonus && this.bonusSlotActive ? 1 : 0;
     if (applyBonus && this.bonusSlotActive) this.bonusSlotActive = false;
@@ -719,6 +738,7 @@ export class BomberGameEngine {
       hp: 1,
       maxHp: 1,
       skinStyle: skin.style,
+      bombStyle: bombSpec.kind,
       x: 1.5,
       y: 1.5,
       vx: 0,
@@ -733,7 +753,7 @@ export class BomberGameEngine {
       scarfPhase: 0,
       dustTimer: 0,
       portalCooldown: 0,
-      speed: 3.8,
+      speed: 3.85,
       maxBombs: 1 + extraBomb,
       activeBombs: 0,
       flameRange: Math.min(MAX_FLAME_RANGE, 1 + extraFlame),
@@ -750,13 +770,12 @@ export class BomberGameEngine {
       aiTargetDirY: 0,
     });
 
-    // 3. Spawn AI Bots (or World Boss + Minions on Stage 9!)
-    const progressionBoost = (worldNum - 1) * 0.22 + (stageNum - 1) * 0.06;
+    // 3. Spawn Smart AI Bots (starts at smart Medium on W1-1 and scales progressively!)
     for (let i = 0; i < rivalSpawns.length; i++) {
       const [sc, sr] = rivalSpawns[i];
       const isBoss = isBossStage && i === 0;
       const pal = RIVAL_PALETTES[(i + worldNum - 1) % RIVAL_PALETTES.length];
-      const bossHp = 4 + worldNum; // World 1 Boss = 5 HP, World 6 Boss = 10 HP!
+      const bossHp = 4 + worldNum;
 
       this.actors.push({
         id: this.nextEntityId++,
@@ -765,6 +784,7 @@ export class BomberGameEngine {
         hp: isBoss ? bossHp : 1,
         maxHp: isBoss ? bossHp : 1,
         skinStyle: isBoss ? 'SAMURAI' : pal.style,
+        bombStyle: isBoss ? 'FIRE' : pal.bomb,
         x: sc + 0.5,
         y: sr + 0.5,
         vx: 0,
@@ -779,10 +799,10 @@ export class BomberGameEngine {
         scarfPhase: Math.random() * 6,
         dustTimer: 0,
         portalCooldown: 0,
-        speed: Math.min(3.85, (2.25 + progressionBoost) * tuning.speedMul * (isBoss ? 1.08 : 1)),
-        maxBombs: isBoss ? 3 : Math.min(3, 1 + (stageNum >= 6 ? 1 : 0)),
+        speed: Math.min(3.85, tuning.botSpeed * (isBoss ? 1.07 : 1)),
+        maxBombs: isBoss ? 3 : Math.min(3, 1 + (stageNum >= 4 || worldNum >= 2 ? 1 : 0)),
         activeBombs: 0,
-        flameRange: Math.min(MAX_FLAME_RANGE, isBoss ? 3 : 1 + (stageNum >= 4 ? 1 : 0) + (worldNum >= 3 ? 1 : 0)),
+        flameRange: Math.min(MAX_FLAME_RANGE, isBoss ? 3 : 2 + (stageNum >= 7 || worldNum >= 3 ? 1 : 0)),
         hasShield: false,
         invulnTimer: 0.9,
         walkPhase: Math.random() * 6,
@@ -791,7 +811,7 @@ export class BomberGameEngine {
         helmetColor: isBoss ? '#991b1b' : pal.helmet,
         suitColor: isBoss ? '#dc2626' : pal.suit,
         accentColor: isBoss ? '#facc15' : pal.accent,
-        aiDecisionTimer: 0.15 + Math.random() * tuning.reactionInterval,
+        aiDecisionTimer: 0.1 + Math.random() * tuning.reactionInterval,
         aiTargetDirX: 0,
         aiTargetDirY: 0,
       });
@@ -849,7 +869,7 @@ export class BomberGameEngine {
   }
 
   private updatePlaying(dt: number): void {
-    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
+    const tuning = this.getAutoTuning();
 
     // Combo decay timer
     if (this.comboTimer > 0) {
@@ -878,10 +898,10 @@ export class BomberGameEngine {
       if (!vent.erupting && vent.timer <= 0) {
         vent.erupting = true;
         vent.timer = vent.eruptDuration;
-        this.addFlameCell(vent.col, vent.row, true);
+        this.addFlameCell(vent.col, vent.row, true, 'FIRE');
         this.spawnBurst(vent.col + 0.5, vent.row + 0.5, '#fb923c', 10);
       } else if (vent.erupting) {
-        this.addFlameCell(vent.col, vent.row, true);
+        this.addFlameCell(vent.col, vent.row, true, 'FIRE');
         if (vent.timer <= 0) {
           vent.erupting = false;
           vent.timer = tuning.lavaInterval + Math.random() * 1.4;
@@ -956,7 +976,7 @@ export class BomberGameEngine {
   }
 
   private moveActor(actor: Actor, dirX: number, dirY: number, dt: number): void {
-    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
+    const tuning = this.getAutoTuning();
     const deadzone = 0.12;
     let mx = Math.abs(dirX) > deadzone ? dirX : 0;
     let my = Math.abs(dirY) > deadzone ? dirY : 0;
@@ -1131,6 +1151,7 @@ export class BomberGameEngine {
       fuse: 2.2,
       maxFuse: 2.2,
       range: Math.min(MAX_FLAME_RANGE, actor.flameRange), // Strict max 3-tile cap!
+      style: actor.bombStyle,
       passableByOwner: true,
     });
     return true;
@@ -1144,12 +1165,13 @@ export class BomberGameEngine {
     const owner = this.actors.find((a) => a.id === bomb.ownerId);
     if (owner) owner.activeBombs = Math.max(0, owner.activeBombs - 1);
 
+    const spec = BOMB_STYLES.find((s) => s.kind === bomb.style) || BOMB_STYLES[0];
     this.sound.playExplosion();
     this.shakeTimer = 0.18;
     this.shakeIntensity = 5;
 
-    this.addFlameCell(bomb.col, bomb.row, true);
-    this.spawnBurst(bomb.col + 0.5, bomb.row + 0.5, '#f97316', 10);
+    this.addFlameCell(bomb.col, bomb.row, true, bomb.style);
+    this.spawnBurst(bomb.col + 0.5, bomb.row + 0.5, spec.particleColor, 12);
 
     const dirs: Array<[number, number]> = [
       [1, 0],
@@ -1167,14 +1189,14 @@ export class BomberGameEngine {
         const tile = this.grid[r][c];
         if (tile === TileType.SOLID) break;
 
-        this.addFlameCell(c, r, false);
+        this.addFlameCell(c, r, false, bomb.style);
 
         const chained = this.bombs.find((b) => b.col === c && b.row === r);
         if (chained) chained.fuse = 0;
 
         if (tile === TileType.CRATE) {
           this.grid[r][c] = TileType.EMPTY;
-          this.spawnBurst(c + 0.5, r + 0.5, '#d97706', 8);
+          this.spawnBurst(c + 0.5, r + 0.5, spec.particleColor, 8);
           if (owner?.isPlayer) this.addScore(50);
           this.maybeSpawnPowerUp(c, r);
           break;
@@ -1183,13 +1205,14 @@ export class BomberGameEngine {
     }
   }
 
-  private addFlameCell(col: number, row: number, isCore: boolean): void {
+  private addFlameCell(col: number, row: number, isCore: boolean, style: BombStyleKind): void {
     const existing = this.flames.find((f) => f.col === col && f.row === row);
     if (existing) {
       existing.timer = existing.maxTimer;
       existing.isCore = existing.isCore || isCore;
+      existing.style = style;
     } else {
-      this.flames.push({ col, row, timer: 0.42, maxTimer: 0.42, isCore });
+      this.flames.push({ col, row, timer: 0.42, maxTimer: 0.42, style, isCore });
     }
   }
 
@@ -1350,77 +1373,208 @@ export class BomberGameEngine {
     return danger;
   }
 
+  private isTileWalkableForBot(c: number, r: number): boolean {
+    if (r < 1 || r >= this.rows - 1 || c < 1 || c >= this.cols - 1) return false;
+    if (this.grid[r][c] !== TileType.EMPTY) return false;
+    return !this.bombs.some((b) => b.col === c && b.row === r);
+  }
+
+  /**
+   * BFS pathfinder returning the first [dx, dy] step toward the nearest tile matching `isGoal`.
+   */
+  private findFirstStepBFS(
+    startC: number,
+    startR: number,
+    maxDepth: number,
+    avoidDanger: Set<string> | null,
+    isGoal: (c: number, r: number) => boolean
+  ): [number, number] | null {
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    const visited = new Set<string>([`${startC},${startR}`]);
+    const queue: Array<{ c: number; r: number; firstDx: number; firstDy: number; depth: number }> = [];
+
+    for (const [dc, dr] of dirs) {
+      const nc = startC + dc;
+      const nr = startR + dr;
+      if (!this.isTileWalkableForBot(nc, nr)) continue;
+      if (avoidDanger && avoidDanger.has(`${nc},${nr}`)) continue;
+      const key = `${nc},${nr}`;
+      visited.add(key);
+      if (isGoal(nc, nr)) return [dc, dr];
+      queue.push({ c: nc, r: nr, firstDx: dc, firstDy: dr, depth: 1 });
+    }
+
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      if (cur.depth >= maxDepth) continue;
+      for (const [dc, dr] of dirs) {
+        const nc = cur.c + dc;
+        const nr = cur.r + dr;
+        const key = `${nc},${nr}`;
+        if (visited.has(key)) continue;
+        if (!this.isTileWalkableForBot(nc, nr)) continue;
+        if (avoidDanger && avoidDanger.has(key)) continue;
+        visited.add(key);
+        if (isGoal(nc, nr)) return [cur.firstDx, cur.firstDy];
+        queue.push({ c: nc, r: nr, firstDx: cur.firstDx, firstDy: cur.firstDy, depth: cur.depth + 1 });
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Simulates placing a bomb at (col, row) and verifies via BFS that the bot has
+   * a guaranteed safe escape tile within 5 steps (prevents bot suicide!).
+   */
+  private findEscapeAfterSimulatedBomb(
+    col: number,
+    row: number,
+    range: number,
+    baseDanger: Set<string>
+  ): [number, number] | null {
+    const simDanger = new Set<string>(baseDanger);
+    simDanger.add(`${col},${row}`);
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    const rMax = Math.min(MAX_FLAME_RANGE, range);
+    for (const [dc, dr] of dirs) {
+      for (let step = 1; step <= rMax; step++) {
+        const c = col + dc * step;
+        const r = row + dr * step;
+        if (r < 0 || r >= this.rows || c < 0 || c >= this.cols) break;
+        if (this.grid[r][c] === TileType.SOLID) break;
+        simDanger.add(`${c},${r}`);
+        if (this.grid[r][c] === TileType.CRATE) break;
+      }
+    }
+    return this.findFirstStepBFS(col, row, 5, null, (c, r) => !simDanger.has(`${c},${r}`));
+  }
+
+  /**
+   * Smart Tactical Bot AI:
+   * 1. BFS multi-tile evasion from bomb blast rays, flames & lava vents.
+   * 2. Never commits suicide (simulates bomb cross + BFS escape check before dropping).
+   * 3. Actively hunts Power-Ups, intercepts & traps the Player, and clears crates strategically.
+   */
   private updateRivalAI(bot: Actor, danger: Set<string>, dt: number): void {
-    const tuning = DIFFICULTY_TUNING[this.saveData.difficulty] ?? DIFFICULTY_TUNING.NORMAL;
+    const tuning = this.getAutoTuning();
     bot.aiDecisionTimer -= dt;
     const col = Math.floor(bot.x);
     const row = Math.floor(bot.y);
     const inDanger = danger.has(`${col},${row}`);
 
     if (bot.aiDecisionTimer <= 0 || inDanger) {
-      bot.aiDecisionTimer = inDanger ? 0.1 : tuning.reactionInterval + Math.random() * 0.18;
+      bot.aiDecisionTimer = inDanger ? 0.08 : tuning.reactionInterval + Math.random() * 0.1;
 
+      // Priority 1: Standing in danger -> BFS shortest path to nearest safe tile!
+      if (inDanger) {
+        const escapeStep = this.findFirstStepBFS(col, row, 6, null, (c, r) => !danger.has(`${c},${r}`));
+        if (escapeStep) {
+          bot.aiTargetDirX = escapeStep[0];
+          bot.aiTargetDirY = escapeStep[1];
+        } else {
+          // Emergency fallback: move to any passable tile away from bomb center
+          const anyStep = this.findFirstStepBFS(col, row, 2, null, () => true);
+          bot.aiTargetDirX = anyStep ? anyStep[0] : 0;
+          bot.aiTargetDirY = anyStep ? anyStep[1] : 0;
+        }
+        this.moveActor(bot, bot.aiTargetDirX, bot.aiTargetDirY, dt);
+        return;
+      }
+
+      // Priority 2: Tactical Bomb Placement (only when guaranteed BFS escape exists!)
+      const player = this.actors.find((a) => a.isPlayer && a.alive);
       const dirs: Array<[number, number]> = [
         [1, 0],
         [-1, 0],
         [0, 1],
         [0, -1],
       ];
-      const passable = dirs.filter(([dc, dr]) => {
-        const nc = col + dc;
-        const nr = row + dr;
-        if (nr < 1 || nr >= this.rows - 1 || nc < 1 || nc >= this.cols - 1) return false;
-        if (this.grid[nr][nc] !== TileType.EMPTY) return false;
-        return !this.bombs.some((b) => b.col === nc && b.row === nr);
-      });
+      const nearCrate = dirs.some(([dc, dr]) => this.grid[row + dr]?.[col + dc] === TileType.CRATE);
 
-      if (inDanger) {
-        const safeMoves = passable.filter(([dc, dr]) => !danger.has(`${col + dc},${row + dr}`));
-        if (safeMoves.length > 0) {
-          const pick = safeMoves[Math.floor(Math.random() * safeMoves.length)];
-          bot.aiTargetDirX = pick[0];
-          bot.aiTargetDirY = pick[1];
-        } else if (passable.length > 0) {
-          const pick = passable[Math.floor(Math.random() * passable.length)];
-          bot.aiTargetDirX = pick[0];
-          bot.aiTargetDirY = pick[1];
-        } else {
-          bot.aiTargetDirX = 0;
-          bot.aiTargetDirY = 0;
+      // Check if player is aligned in blast cross or very close
+      let playerInBlastThreat = false;
+      if (player) {
+        const pCol = Math.floor(player.x);
+        const pRow = Math.floor(player.y);
+        const aligned =
+          (pCol === col && Math.abs(pRow - row) <= bot.flameRange) ||
+          (pRow === row && Math.abs(pCol - col) <= bot.flameRange);
+        const closeDist = Math.hypot(player.x - bot.x, player.y - bot.y) <= 2.3;
+        playerInBlastThreat = aligned || closeDist;
+      }
+
+      if ((playerInBlastThreat || nearCrate) && bot.activeBombs < bot.maxBombs) {
+        const triggerChance = playerInBlastThreat
+          ? Math.min(0.95, tuning.bombAggression + 0.25)
+          : tuning.bombAggression;
+        if (Math.random() < triggerChance) {
+          const escapeStep = this.findEscapeAfterSimulatedBomb(col, row, bot.flameRange, danger);
+          if (escapeStep && this.dropBomb(bot)) {
+            bot.aiTargetDirX = escapeStep[0];
+            bot.aiTargetDirY = escapeStep[1];
+            this.moveActor(bot, bot.aiTargetDirX, bot.aiTargetDirY, dt);
+            return;
+          }
         }
+      }
+
+      // Priority 3: Grab nearby Power-Up safely via BFS
+      const puStep = this.findFirstStepBFS(col, row, 5, danger, (c, r) =>
+        this.powerUps.some((p) => p.col === c && p.row === r)
+      );
+      if (puStep) {
+        bot.aiTargetDirX = puStep[0];
+        bot.aiTargetDirY = puStep[1];
+        this.moveActor(bot, bot.aiTargetDirX, bot.aiTargetDirY, dt);
+        return;
+      }
+
+      // Priority 4: Hunt / intercept Player via safe BFS!
+      if (player) {
+        const pCol = Math.floor(player.x);
+        const pRow = Math.floor(player.y);
+        const huntStep = this.findFirstStepBFS(
+          col,
+          row,
+          10,
+          danger,
+          (c, r) => Math.abs(c - pCol) + Math.abs(r - pRow) <= 1
+        );
+        if (huntStep) {
+          bot.aiTargetDirX = huntStep[0];
+          bot.aiTargetDirY = huntStep[1];
+          this.moveActor(bot, bot.aiTargetDirX, bot.aiTargetDirY, dt);
+          return;
+        }
+      }
+
+      // Priority 5: Move toward nearest destructible crate to open routes
+      const crateStep = this.findFirstStepBFS(col, row, 7, danger, (c, r) =>
+        dirs.some(([dc, dr]) => this.grid[r + dr]?.[c + dc] === TileType.CRATE)
+      );
+      if (crateStep) {
+        bot.aiTargetDirX = crateStep[0];
+        bot.aiTargetDirY = crateStep[1];
       } else {
-        const player = this.actors.find((a) => a.isPlayer && a.alive);
-        const nearCrate = dirs.some(([dc, dr]) => this.grid[row + dr]?.[col + dc] === TileType.CRATE);
-        const nearPlayer =
-          player && Math.hypot(player.x - bot.x, player.y - bot.y) <= Math.max(2.2, bot.flameRange);
-
-        const safeMoves = passable.filter(([dc, dr]) => !danger.has(`${col + dc},${row + dr}`));
-        const bombChance = bot.isBoss ? Math.min(0.85, tuning.bombAggression + 0.22) : tuning.bombAggression;
-
-        if ((nearCrate || nearPlayer) && bot.activeBombs < bot.maxBombs && safeMoves.length >= 2 && Math.random() < bombChance) {
-          if (this.dropBomb(bot)) {
-            const esc = safeMoves[Math.floor(Math.random() * safeMoves.length)];
-            bot.aiTargetDirX = esc[0];
-            bot.aiTargetDirY = esc[1];
-          }
-        } else if (safeMoves.length > 0) {
-          let bestMove = safeMoves[Math.floor(Math.random() * safeMoves.length)];
-          const nearestPu = this.powerUps[0];
-          const targetX = nearestPu && Math.random() < 0.5 ? nearestPu.col + 0.5 : player?.x;
-          const targetY = nearestPu && Math.random() < 0.5 ? nearestPu.row + 0.5 : player?.y;
-
-          if (targetX !== undefined && targetY !== undefined && Math.random() < tuning.chaseChance) {
-            let bestDist = Infinity;
-            for (const [dc, dr] of safeMoves) {
-              const d = Math.hypot(col + dc + 0.5 - targetX, row + dr + 0.5 - targetY);
-              if (d < bestDist) {
-                bestDist = d;
-                bestMove = [dc, dr];
-              }
-            }
-          }
-          bot.aiTargetDirX = bestMove[0];
-          bot.aiTargetDirY = bestMove[1];
+        // Patrol safely without stepping into danger
+        const safeNeighbor = dirs.filter(
+          ([dc, dr]) => this.isTileWalkableForBot(col + dc, row + dr) && !danger.has(`${col + dc},${row + dr}`)
+        );
+        if (safeNeighbor.length > 0) {
+          const pick = safeNeighbor[Math.floor(Math.random() * safeNeighbor.length)];
+          bot.aiTargetDirX = pick[0];
+          bot.aiTargetDirY = pick[1];
         } else {
           bot.aiTargetDirX = 0;
           bot.aiTargetDirY = 0;
@@ -1471,7 +1625,7 @@ export class BomberGameEngine {
     if (this.score > 0) {
       this.saveData.bestRuns = [
         ...this.saveData.bestRuns,
-        { score: this.score, world: this.world, stage: this.stage, difficulty: this.saveData.difficulty },
+        { score: this.score, world: this.world, stage: this.stage },
       ]
         .sort((a, b) => b.score - a.score)
         .slice(0, 5);
@@ -1595,7 +1749,6 @@ export class BomberGameEngine {
       paused: this.userPaused || this.systemPaused,
       adBusy: this.adBusy,
       suddenDeath: this.suddenDeath,
-      difficulty: this.saveData.difficulty,
       controlScheme: this.saveData.controlScheme,
       activeMap: this.activeMap,
     });

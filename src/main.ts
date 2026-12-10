@@ -1,9 +1,9 @@
 import './styles.css';
 import { SoundEngine } from './audio/soundEngine';
 import { BomberGameEngine } from './game/gameEngine';
-import { CHIBI_SKINS, HudState, MAX_LIVES, WORLD_THEMES } from './game/types';
+import { BOMB_STYLES, CHIBI_SKINS, HudState, MAX_LIVES, WORLD_THEMES } from './game/types';
 import { t } from './i18n/strings';
-import { ControlScheme, DifficultyLevel, YTGameSDKManager } from './sdk/sdkManager';
+import { ControlScheme, YTGameSDKManager } from './sdk/sdkManager';
 
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -53,12 +53,12 @@ function bootstrap(): void {
         </div>
 
         <div class="setting-row">
-          <div class="skin-label">${t('DIFFICULTY_LABEL')} & ${t('CONTROLS_LABEL')}</div>
-          <div id="diff-group" class="seg-group cols-3">
-            <button type="button" class="seg-btn" data-diff="EASY">${t('DIFF_EASY')}</button>
-            <button type="button" class="seg-btn" data-diff="NORMAL">${t('DIFF_NORMAL')}</button>
-            <button type="button" class="seg-btn" data-diff="HARD">${t('DIFF_HARD')}</button>
-          </div>
+          <div class="skin-label">${t('BOMB_STYLE_LABEL')}</div>
+          <div id="bomb-grid" class="bomb-strip"></div>
+        </div>
+
+        <div class="setting-row">
+          <div class="skin-label">${t('CONTROLS_LABEL')}</div>
           <div id="ctrl-group" class="seg-group cols-3">
             <button type="button" class="seg-btn" data-ctrl="BOTH">${t('CTRL_BOTH')}</button>
             <button type="button" class="seg-btn" data-ctrl="WASD">${t('CTRL_WASD')}</button>
@@ -168,7 +168,7 @@ function bootstrap(): void {
 
   const worldGrid = document.getElementById('world-grid') as HTMLDivElement;
   const stageDots = document.getElementById('stage-dots') as HTMLDivElement;
-  const diffGroup = document.getElementById('diff-group') as HTMLDivElement;
+  const bombGrid = document.getElementById('bomb-grid') as HTMLDivElement;
   const ctrlGroup = document.getElementById('ctrl-group') as HTMLDivElement;
   const pauseCtrlGroup = document.getElementById('pause-ctrl-group') as HTMLDivElement;
 
@@ -243,6 +243,39 @@ function bootstrap(): void {
     }
   };
 
+  const renderBombButtons = (): void => {
+    const save = engine.getSaveData();
+    bombGrid.innerHTML = '';
+    for (const b of BOMB_STYLES) {
+      const unlocked = save.unlockedBombStyles.includes(b.id);
+      const selected = save.selectedBombStyle === b.id;
+      const canBuy = save.coins >= b.cost;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `bomb-style-btn${selected ? ' selected' : ''}`;
+      btn.innerHTML = `
+        <span class="bomb-style-icon">${b.icon}</span>
+        <span>${b.name}</span>
+        ${
+          unlocked
+            ? `<span style="font-size:8px;color:#4ade80">${selected ? 'ON' : 'OK'}</span>`
+            : canBuy
+              ? `<span style="font-size:9px;color:#fde047">🪙${b.cost}</span>`
+              : `<span class="skin-ad-tag">▶AD</span>`
+        }
+      `;
+      btn.addEventListener('click', () => {
+        if (unlocked || canBuy) {
+          engine.selectOrBuyBombStyle(b.id);
+        } else {
+          void engine.unlockBombStyleWithAd(b.id);
+        }
+      });
+      bombGrid.appendChild(btn);
+    }
+  };
+
   const renderSkinButtons = (): void => {
     const save = engine.getSaveData();
     skinGrid.innerHTML = '';
@@ -306,9 +339,6 @@ function bootstrap(): void {
     overlayGameOver.classList.toggle('hidden', hud.phase !== 'KNOCKED_OUT');
     overlayAd.classList.toggle('hidden', !hud.adBusy);
 
-    diffGroup.querySelectorAll<HTMLButtonElement>('button[data-diff]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.diff === hud.difficulty);
-    });
     [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
       grp.querySelectorAll<HTMLButtonElement>('button[data-ctrl]').forEach((b) => {
         b.classList.toggle('active', b.dataset.ctrl === hud.controlScheme);
@@ -322,6 +352,7 @@ function bootstrap(): void {
       btnBonusAd.disabled = hud.bonusSlotActive || hud.adBusy;
       btnLifeAd.disabled = hud.lives >= MAX_LIVES || hud.adBusy;
       renderWorldMap(hud);
+      renderBombButtons();
       renderSkinButtons();
     }
 
@@ -417,7 +448,7 @@ function bootstrap(): void {
         .map(
           (r, idx) => `
         <div class="rank-item">
-          <span>#${idx + 1} • W${r.world}-${r.stage} (${r.difficulty})</span>
+          <span>#${idx + 1} • W${r.world}-${r.stage}</span>
           <span>${r.score.toLocaleString()}</span>
         </div>`
         )
@@ -460,11 +491,6 @@ function bootstrap(): void {
   btnReviveAd.addEventListener('click', () => void engine.reviveWithAd());
   btnPlayAgain.addEventListener('click', () => {
     if (!engine.retryCurrentStage()) overlayNoLives.classList.remove('hidden');
-  });
-
-  diffGroup.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-diff]');
-    if (btn?.dataset.diff) engine.setDifficulty(btn.dataset.diff as DifficultyLevel);
   });
 
   [ctrlGroup, pauseCtrlGroup].forEach((grp) => {
