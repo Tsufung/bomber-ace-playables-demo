@@ -1528,6 +1528,21 @@ export class BomberGameEngine {
       if (actor.invulnTimer > 0) actor.invulnTimer = Math.max(0, actor.invulnTimer - dt);
       if (actor.portalCooldown > 0) actor.portalCooldown = Math.max(0, actor.portalCooldown - dt);
       if (actor.freezeTimer > 0) actor.freezeTimer = Math.max(0, actor.freezeTimer - dt);
+      if (actor.maxFireTimer && actor.maxFireTimer > 0) actor.maxFireTimer = Math.max(0, actor.maxFireTimer - dt);
+      if (actor.pierceTimer && actor.pierceTimer > 0) actor.pierceTimer = Math.max(0, actor.pierceTimer - dt);
+      if (actor.phantomTimer && actor.phantomTimer > 0) actor.phantomTimer = Math.max(0, actor.phantomTimer - dt);
+      if (actor.magnetTimer && actor.magnetTimer > 0) {
+        actor.magnetTimer = Math.max(0, actor.magnetTimer - dt);
+        // Magnet pulls nearby items within 4.2 tiles straight into the player!
+        for (const pu of this.powerUps) {
+          const dx = actor.x - (pu.col + 0.5);
+          const dy = actor.y - (pu.row + 0.5);
+          if (Math.hypot(dx, dy) < 4.2) {
+            pu.col = Math.floor(actor.x);
+            pu.row = Math.floor(actor.y);
+          }
+        }
+      }
       actor.blinkTimer -= dt;
       if (actor.blinkTimer <= -0.14) actor.blinkTimer = 2.0 + Math.random() * 2.8;
 
@@ -1709,7 +1724,7 @@ export class BomberGameEngine {
     const targetVx = mx * effSpeed;
     const targetVy = my * effSpeed;
     const onIce = this.activeMap === 'SNOW' || curTile === TileType.ICE_PATCH;
-    const grip = onIce ? tuning.iceGrip : 22;
+    const grip = onIce ? tuning.iceGrip : 36;
     const blend = 1 - Math.exp(-grip * dt);
     actor.vx += (targetVx - actor.vx) * blend;
     actor.vy += (targetVy - actor.vy) * blend;
@@ -1728,13 +1743,31 @@ export class BomberGameEngine {
       const nextX = actor.x + stepX;
       if (!this.collidesAt(actor, nextX, actor.y)) {
         actor.x = nextX;
-      } else {
-        // Generous arcade corner auto-glide so turning into alleys feels effortless!
-        const targetY = Math.floor(actor.y) + 0.5;
-        const diffY = targetY - actor.y;
-        if (Math.abs(diffY) > 0.015 && Math.abs(diffY) < 0.49) {
-          const slide = Math.sign(diffY) * Math.min(Math.abs(diffY), effSpeed * dt * 1.25);
-          if (!this.collidesAt(actor, actor.x, actor.y + slide)) actor.y += slide;
+      } else if (Math.abs(my) < 0.1) {
+        // Smart Open-Corridor Corner Assist: find the nearest OPEN row (-1, 0, +1) and glide smoothly into it!
+        const probeX = actor.x + Math.sign(stepX) * 0.42;
+        const baseRow = Math.floor(actor.y);
+        let bestTargetY: number | null = null;
+        let bestDist = 0.68;
+        for (const rOff of [0, -1, 1]) {
+          const candRow = baseRow + rOff;
+          if (candRow < 0 || candRow >= this.rows) continue;
+          const candY = candRow + 0.5;
+          const dist = Math.abs(candY - actor.y);
+          if (dist < bestDist && !this.collidesAt(actor, probeX, candY)) {
+            bestDist = dist;
+            bestTargetY = candY;
+          }
+        }
+        if (bestTargetY !== null) {
+          const diffY = bestTargetY - actor.y;
+          const slide = Math.sign(diffY) * Math.min(Math.abs(diffY), effSpeed * dt * 1.55);
+          if (!this.collidesAt(actor, actor.x, actor.y + slide)) {
+            actor.y += slide;
+            if (!this.collidesAt(actor, actor.x + stepX * 0.6, actor.y)) {
+              actor.x += stepX * 0.6;
+            }
+          }
         } else {
           actor.vx *= 0.2;
         }
@@ -1745,12 +1778,31 @@ export class BomberGameEngine {
       const nextY = actor.y + stepY;
       if (!this.collidesAt(actor, actor.x, nextY)) {
         actor.y = nextY;
-      } else {
-        const targetX = Math.floor(actor.x) + 0.5;
-        const diffX = targetX - actor.x;
-        if (Math.abs(diffX) > 0.015 && Math.abs(diffX) < 0.49) {
-          const slide = Math.sign(diffX) * Math.min(Math.abs(diffX), effSpeed * dt * 1.25);
-          if (!this.collidesAt(actor, actor.x + slide, actor.y)) actor.x += slide;
+      } else if (Math.abs(mx) < 0.1) {
+        // Smart Open-Corridor Corner Assist: find the nearest OPEN col (-1, 0, +1) and glide smoothly into it!
+        const probeY = actor.y + Math.sign(stepY) * 0.42;
+        const baseCol = Math.floor(actor.x);
+        let bestTargetX: number | null = null;
+        let bestDist = 0.68;
+        for (const cOff of [0, -1, 1]) {
+          const candCol = baseCol + cOff;
+          if (candCol < 0 || candCol >= this.cols) continue;
+          const candX = candCol + 0.5;
+          const dist = Math.abs(candX - actor.x);
+          if (dist < bestDist && !this.collidesAt(actor, candX, probeY)) {
+            bestDist = dist;
+            bestTargetX = candX;
+          }
+        }
+        if (bestTargetX !== null) {
+          const diffX = bestTargetX - actor.x;
+          const slide = Math.sign(diffX) * Math.min(Math.abs(diffX), effSpeed * dt * 1.55);
+          if (!this.collidesAt(actor, actor.x + slide, actor.y)) {
+            actor.x += slide;
+            if (!this.collidesAt(actor, actor.x, actor.y + stepY * 0.6)) {
+              actor.y += stepY * 0.6;
+            }
+          }
         } else {
           actor.vy *= 0.2;
         }
@@ -1833,26 +1885,34 @@ export class BomberGameEngine {
   }
 
   private collidesAt(actor: Actor, cx: number, cy: number): boolean {
-    const r = 0.29; // Slim arcade hitbox for silky corridor turning!
+    const r = 0.255; // Forgiving slim arcade hitbox for effortless corridor turning!
     const minC = Math.floor(cx - r);
     const maxC = Math.floor(cx + r);
     const minR = Math.floor(cy - r);
     const maxR = Math.floor(cy + r);
+    const hasPhantom = Boolean(actor.phantomTimer && actor.phantomTimer > 0);
+    const hasKick = (actor.isPlayer && actor.heroId === 'VOLT') || Boolean(actor.canKick);
 
     for (let row = minR; row <= maxR; row++) {
       for (let col = minC; col <= maxC; col++) {
         if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) return true;
-        if (!this.isWalkableTile(this.grid[row][col])) return true;
+        const tile = this.grid[row][col];
+        if (!this.isWalkableTile(tile)) {
+          // Phantom Ghost Walk passes right through wooden crates!
+          if (hasPhantom && tile === TileType.CRATE) continue;
+          return true;
+        }
 
         const bomb = this.bombs.find((b) => b.col === col && b.row === row);
         if (bomb && !(bomb.ownerId === actor.id && bomb.passableByOwner)) {
-          // VOLT HERO SKILL: Kick Bomb down the lane!
-          if (actor.isPlayer && actor.heroId === 'VOLT' && bomb.slideVx === 0 && bomb.slideVy === 0) {
+          if (hasPhantom) continue;
+          // VOLT HERO SKILL or KICK BOOT ITEM: Kick Bomb down the lane!
+          if (hasKick && bomb.slideVx === 0 && bomb.slideVy === 0) {
             const kdx = Math.abs(actor.facingX) >= Math.abs(actor.facingY) ? Math.sign(actor.facingX) : 0;
             const kdy = kdx === 0 ? Math.sign(actor.facingY) : 0;
             if (kdx !== 0 || kdy !== 0) {
-              bomb.slideVx = kdx * 7.4;
-              bomb.slideVy = kdy * 7.4;
+              bomb.slideVx = kdx * 7.6;
+              bomb.slideVy = kdy * 7.6;
               this.sound.playClick();
               this.spawnPopup(bomb.x, bomb.y - 0.4, 'KICK!', '#00f5ff');
             }
@@ -1892,10 +1952,11 @@ export class BomberGameEngine {
       slideVy: 0,
       fuse: finalFuse,
       maxFuse: finalFuse,
-      range: Math.min(MAX_FLAME_RANGE, actor.flameRange),
+      range: actor.maxFireTimer && actor.maxFireTimer > 0 ? 6 : Math.min(MAX_FLAME_RANGE, actor.flameRange),
       style: isFrost ? 'WATER' : actor.bombStyle,
       isRemote,
       isFrost,
+      isPiercing: Boolean(actor.pierceTimer && actor.pierceTimer > 0),
       passableByOwner: true,
     });
     return true;
@@ -1921,7 +1982,7 @@ export class BomberGameEngine {
       color: bomb.isFrost ? '#bae6fd' : spec.particleColor,
       age: 0,
       maxAge: 0.36,
-      maxRadius: Math.min(MAX_FLAME_RANGE, bomb.range) + 0.6,
+      maxRadius: Math.min(6, bomb.range) + 0.6,
     });
 
     this.addFlameCell(bomb.col, bomb.row, true, bomb.style, 'CORE', false, bomb.isFrost);
@@ -1933,7 +1994,7 @@ export class BomberGameEngine {
       [0, 1],
       [0, -1],
     ];
-    const clampedRange = Math.min(MAX_FLAME_RANGE, bomb.range);
+    const clampedRange = Math.min(6, bomb.range);
 
     for (const [dc, dr] of dirs) {
       const dirAxis: FlameDir = dc !== 0 ? 'H' : 'V';
@@ -1944,7 +2005,8 @@ export class BomberGameEngine {
         const tile = this.grid[r][c];
         if (tile === TileType.SOLID) break;
 
-        const isEnd = step === clampedRange || tile === TileType.CRATE || tile === TileType.TNT;
+        const stopsAtCrate = (tile === TileType.CRATE || tile === TileType.TNT) && !bomb.isPiercing;
+        const isEnd = step === clampedRange || stopsAtCrate;
         this.addFlameCell(c, r, false, bomb.style, dirAxis, isEnd, bomb.isFrost);
 
         const chained = this.bombs.find((b) => b.col === c && b.row === r);
@@ -1953,7 +2015,8 @@ export class BomberGameEngine {
         if (tile === TileType.TNT) {
           this.grid[r][c] = TileType.EMPTY;
           this.detonateTnt(c, r);
-          break;
+          if (!bomb.isPiercing) break;
+          continue;
         }
 
         if (tile === TileType.CRATE) {
@@ -1962,7 +2025,7 @@ export class BomberGameEngine {
           this.spawnDebris(c + 0.5, r + 0.5, '#d97706', 7);
           if (owner?.isPlayer) this.addScore(50);
           this.maybeSpawnPowerUp(c, r);
-          break;
+          if (!bomb.isPiercing) break;
         }
       }
     }
@@ -2117,14 +2180,23 @@ export class BomberGameEngine {
   }
 
   private maybeSpawnPowerUp(col: number, row: number): void {
-    if (Math.random() > 0.5) return;
+    // Rich 64% loot drop rate across 13 distinct arcade items!
+    if (Math.random() > 0.64) return;
     const roll = Math.random();
     let kind: PowerUpKind = 'BOMB';
-    if (roll < 0.34) kind = 'BOMB';
-    else if (roll < 0.64) kind = 'FLAME';
-    else if (roll < 0.8) kind = 'SPEED';
-    else if (roll < 0.91) kind = 'SHIELD';
-    else kind = 'GOLD';
+    if (roll < 0.19) kind = 'BOMB';
+    else if (roll < 0.36) kind = 'FLAME';
+    else if (roll < 0.47) kind = 'SPEED';
+    else if (roll < 0.56) kind = 'SHIELD';
+    else if (roll < 0.64) kind = 'KICK';
+    else if (roll < 0.71) kind = 'PIERCE';
+    else if (roll < 0.77) kind = 'MAX_FIRE';
+    else if (roll < 0.83) kind = 'FREEZE_NOVA';
+    else if (roll < 0.88) kind = 'MAGNET';
+    else if (roll < 0.92) kind = 'PHANTOM';
+    else if (roll < 0.96) kind = 'GOLD';
+    else if (roll < 0.985) kind = 'CHEST';
+    else kind = 'HEART';
 
     this.powerUps.push({ id: this.nextEntityId++, col, row, kind, age: 0 });
   }
@@ -2137,26 +2209,81 @@ export class BomberGameEngine {
       if (pu.col === col && pu.row === row) {
         this.powerUps.splice(i, 1);
         let label = '+1 BOMB';
+        let popColor = '#fef08a';
+
         if (pu.kind === 'BOMB') {
-          if (actor.maxBombs < 5) {
+          if (actor.maxBombs < 6) {
             actor.maxBombs += 1;
-            label = `+1 BOMB (${actor.maxBombs}/5)!`;
+            label = `💣 +1 BOMB (${actor.maxBombs}/6)!`;
           } else {
-            label = 'MAX 5 BOMBS!';
+            label = '💣 MAX 6 BOMBS!';
           }
         } else if (pu.kind === 'FLAME') {
-          if (actor.flameRange < MAX_FLAME_RANGE) {
+          if (actor.flameRange < 4) {
             actor.flameRange += 1;
-            label = `+1 RANGE (${actor.flameRange}/3)!`;
+            label = `🔥 +1 RANGE (${actor.flameRange})!`;
           } else {
-            label = 'MAX RANGE (3)!';
+            label = '🔥 MAX RANGE!';
           }
+        } else if (pu.kind === 'MAX_FIRE') {
+          actor.maxFireTimer = 14.0;
+          label = '☢️ FULL BLAST 6 Ô (14s)!';
+          popColor = '#f87171';
+        } else if (pu.kind === 'PIERCE') {
+          actor.pierceTimer = 16.0;
+          label = '💥 PIERCE BOMB (16s)!';
+          popColor = '#c084fc';
+        } else if (pu.kind === 'KICK') {
+          actor.canKick = true;
+          label = '🥾 KICK BOMB UNLOCKED!';
+          popColor = '#4ade80';
+        } else if (pu.kind === 'PHANTOM') {
+          actor.phantomTimer = 8.0;
+          label = '👻 GHOST WALK (8s)!';
+          popColor = '#818cf8';
+        } else if (pu.kind === 'FREEZE_NOVA') {
+          for (const other of this.actors) {
+            if (other.id !== actor.id && other.alive) {
+              other.freezeTimer = Math.max(other.freezeTimer, 5.0);
+            }
+          }
+          this.shockwaves.push({
+            x: actor.x,
+            y: actor.y,
+            color: '#38bdf8',
+            age: 0,
+            maxAge: 0.45,
+            maxRadius: 4.5,
+          });
+          label = '❄️ FROST NOVA (5s)!';
+          popColor = '#38bdf8';
+        } else if (pu.kind === 'MAGNET') {
+          actor.magnetTimer = 18.0;
+          label = '🧲 LOOT MAGNET (18s)!';
+          popColor = '#f472b6';
         } else if (pu.kind === 'SPEED') {
-          actor.speed = Math.min(5.3, actor.speed + 0.45);
-          label = 'SPEED UP!';
+          actor.speed = Math.min(5.6, actor.speed + 0.48);
+          label = '⚡ TURBO SPEED!';
         } else if (pu.kind === 'SHIELD') {
           actor.hasShield = true;
-          label = 'SHIELD!';
+          label = '🛡️ SHIELD!';
+          popColor = '#38bdf8';
+        } else if (pu.kind === 'HEART') {
+          if (actor.isPlayer) {
+            this.saveData.lives = Math.min(MAX_LIVES, this.saveData.lives + 1);
+            void this.sdk.saveData(this.saveData);
+            label = '❤️ +1 LIFE!';
+            popColor = '#fb7185';
+          }
+        } else if (pu.kind === 'CHEST') {
+          if (actor.isPlayer) {
+            this.saveData.coins += 5;
+            this.stageCoinsEarned += 5;
+            this.addScore(250);
+            void this.sdk.saveData(this.saveData);
+            label = '👑 CHEST +5 🪙!';
+            popColor = '#fde047';
+          }
         } else if (pu.kind === 'GOLD') {
           if (actor.isPlayer) {
             this.saveData.coins += 2;
@@ -2171,7 +2298,7 @@ export class BomberGameEngine {
           actor.hopZ = 0.18;
           this.sound.playPowerUp();
           this.addScore(100);
-          this.spawnPopup(actor.x, actor.y - 0.5, label, '#fef08a');
+          this.spawnPopup(actor.x, actor.y - 0.5, label, popColor);
           this.emitHud();
         }
       }

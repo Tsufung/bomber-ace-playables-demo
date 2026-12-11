@@ -804,21 +804,28 @@ function bootstrap(): void {
     recomputeMoveInput();
   });
 
-  // Tactile 4-Way Arcade D-Pad (supports both tap and smooth thumb-slide across directions!)
+  // Floating-anchor Tactile 4-Way Arcade D-Pad (ultra-low deadzone + instant thumb-slide response!)
   let dpadPointerId: number | null = null;
-  const updateDpadFromPoint = (clientX: number, clientY: number): void => {
+  let dpadAnchor: { x: number; y: number } | null = null;
+  const updateDpadFromPoint = (clientX: number, clientY: number, isInitialTap = false): void => {
     const rect = dpadZone.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
+    const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    const origin = isInitialTap ? center : dpadAnchor || center;
+    const dx = clientX - origin.x;
+    const dy = clientY - origin.y;
 
     let next: DirKey | null = null;
-    if (Math.hypot(dx, dy) > 14) {
+    if (Math.hypot(dx, dy) > 7) {
       if (Math.abs(dx) > Math.abs(dy)) {
         next = dx < 0 ? 'LEFT' : 'RIGHT';
       } else {
         next = dy < 0 ? 'UP' : 'DOWN';
+      }
+      // Re-center anchor gently when thumb drags far so reversing direction is instant!
+      const dist = Math.hypot(dx, dy);
+      if (dist > 34 && dpadAnchor) {
+        dpadAnchor.x += (dx / dist) * (dist - 34);
+        dpadAnchor.y += (dy / dist) * (dist - 34);
       }
     }
     if (next !== dpadDir) {
@@ -832,18 +839,28 @@ function bootstrap(): void {
     e.preventDefault();
     dpadPointerId = e.pointerId;
     dpadZone.setPointerCapture(e.pointerId);
-    updateDpadFromPoint(e.clientX, e.clientY);
+    const rect = dpadZone.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    // If tapping directly on an arrow arm, move immediately; then track relative to finger!
+    if (Math.hypot(e.clientX - cx, e.clientY - cy) > 10) {
+      dpadAnchor = { x: cx, y: cy };
+      updateDpadFromPoint(e.clientX, e.clientY, true);
+    } else {
+      dpadAnchor = { x: e.clientX, y: e.clientY };
+    }
   });
 
   dpadZone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== dpadPointerId) return;
     e.preventDefault();
-    updateDpadFromPoint(e.clientX, e.clientY);
+    updateDpadFromPoint(e.clientX, e.clientY, false);
   });
 
   const releaseDpad = (e: PointerEvent): void => {
     if (e.pointerId !== dpadPointerId) return;
     dpadPointerId = null;
+    dpadAnchor = null;
     dpadDir = null;
     setDpadVisual(null);
     recomputeMoveInput();

@@ -180,7 +180,20 @@ export const enum TileType {
   ICE_PATCH = 7, // Slippery ice patch in Lava Fortress
 }
 
-export type PowerUpKind = 'BOMB' | 'FLAME' | 'SPEED' | 'SHIELD' | 'GOLD';
+export type PowerUpKind =
+  | 'BOMB'
+  | 'FLAME'
+  | 'SPEED'
+  | 'SHIELD'
+  | 'GOLD'
+  | 'MAX_FIRE'
+  | 'PIERCE'
+  | 'KICK'
+  | 'PHANTOM'
+  | 'FREEZE_NOVA'
+  | 'MAGNET'
+  | 'HEART'
+  | 'CHEST';
 
 export type GamePhase = 'TITLE' | 'PLAYING' | 'STAGE_CLEAR' | 'KNOCKED_OUT';
 
@@ -243,6 +256,11 @@ export interface Actor {
   suitColor: string;
   accentColor: string;
   aiDecisionTimer: number;
+  canKick?: boolean;
+  maxFireTimer?: number;
+  pierceTimer?: number;
+  phantomTimer?: number;
+  magnetTimer?: number;
   aiTargetDirX: number;
   aiTargetDirY: number;
 }
@@ -262,6 +280,7 @@ export interface Bomb {
   style: BombStyleKind;
   isRemote: boolean;
   isFrost: boolean;
+  isPiercing?: boolean;
   passableByOwner: boolean;
 }
 

@@ -911,6 +911,14 @@ export class ChibiRenderer {
       SPEED: '#eab308',
       SHIELD: '#06b6d4',
       GOLD: '#f59e0b',
+      MAX_FIRE: '#dc2626',
+      PIERCE: '#9333ea',
+      KICK: '#16a34a',
+      PHANTOM: '#6366f1',
+      FREEZE_NOVA: '#0284c7',
+      MAGNET: '#db2777',
+      HEART: '#e11d48',
+      CHEST: '#d97706',
     };
 
     const halo = 1.16 + Math.sin(time * 7 + pu.id) * 0.1;
@@ -992,15 +1000,23 @@ export class ChibiRenderer {
       return;
     }
 
-    const icons: Record<'SPEED' | 'SHIELD' | 'GOLD', string> = {
+    const icons: Record<Exclude<PowerUpItem['kind'], 'BOMB' | 'FLAME'>, string> = {
       SPEED: '⚡',
       SHIELD: '🛡',
       GOLD: '🪙',
+      MAX_FIRE: '☢️',
+      PIERCE: '💥',
+      KICK: '🥾',
+      PHANTOM: '👻',
+      FREEZE_NOVA: '❄️',
+      MAGNET: '🧲',
+      HEART: '❤️',
+      CHEST: '👑',
     };
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${Math.floor(ts * 0.35)}px system-ui, sans-serif`;
+    ctx.font = `900 ${Math.floor(ts * 0.36)}px system-ui, sans-serif`;
     ctx.fillText(icons[pu.kind], cx, cy + 1);
   }
 
