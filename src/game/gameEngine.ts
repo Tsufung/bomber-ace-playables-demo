@@ -594,6 +594,7 @@ export class BomberGameEngine {
         const safeTile = this.findSafeReviveTile();
         player.x = safeTile[0] + 0.5;
         player.y = safeTile[1] + 0.5;
+        player.isStepping = false;
         player.alive = true;
         player.hasShield = true;
         player.invulnTimer = 3.0;
@@ -1699,7 +1700,111 @@ export class BomberGameEngine {
     }
   }
 
+  /**
+   * Can the actor step into tile (nc, nr)? Also triggers bomb kicks (Volt / Kick Boot).
+   */
+  private canStepToTile(actor: Actor, nc: number, nr: number, stepDc: number, stepDr: number): boolean {
+    if (nr < 0 || nr >= this.rows || nc < 0 || nc >= this.cols) return false;
+    const tile = this.grid[nr][nc];
+    const hasPhantom = Boolean(actor.phantomTimer && actor.phantomTimer > 0);
+    if (!this.isWalkableTile(tile) && !(hasPhantom && tile === TileType.CRATE)) return false;
+
+    const bomb = this.bombs.find((b) => b.col === nc && b.row === nr);
+    if (bomb && !hasPhantom) {
+      if (bomb.ownerId === actor.id && bomb.passableByOwner) return true;
+      const hasKick = (actor.isPlayer && actor.heroId === 'VOLT') || Boolean(actor.canKick);
+      if (hasKick && bomb.slideVx === 0 && bomb.slideVy === 0 && (stepDc !== 0 || stepDr !== 0)) {
+        bomb.slideVx = stepDc * 7.6;
+        bomb.slideVy = stepDr * 7.6;
+        this.sound.playClick();
+        this.spawnPopup(bomb.x, bomb.y - 0.4, 'KICK!', '#00f5ff');
+      }
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Strict tile-to-tile movement for the human player: always glides from tile center to
+   * the next tile center and stops dead-center (no sub-tile wiggling).
+   */
+  private moveActorGrid(actor: Actor, dirX: number, dirY: number, dt: number): void {
+    const deadzone = 0.12;
+    let wantDc = 0;
+    let wantDr = 0;
+    if (Math.abs(dirX) > deadzone || Math.abs(dirY) > deadzone) {
+      if (Math.abs(dirX) >= Math.abs(dirY)) wantDc = Math.sign(dirX);
+      else wantDr = Math.sign(dirY);
+      actor.facingX = wantDc;
+      actor.facingY = wantDr;
+    }
+
+    const curTile = this.grid[Math.floor(actor.y)]?.[Math.floor(actor.x)];
+    const waterMul = curTile === TileType.WATER ? 0.62 : 1;
+    const freezeMul = actor.freezeTimer > 0 ? 0.45 : 1;
+    const effSpeed = actor.speed * waterMul * freezeMul;
+    let moveBudget = effSpeed * dt;
+    const prevX = actor.x;
+    const prevY = actor.y;
+
+    // Instant 180-degree reversal while mid-step
+    if (actor.isStepping && actor.stepTargetCol !== undefined && actor.stepTargetRow !== undefined) {
+      const tx0 = actor.stepTargetCol + 0.5;
+      const ty0 = actor.stepTargetRow + 0.5;
+      const curDc = Math.sign(tx0 - actor.x);
+      const curDr = Math.sign(ty0 - actor.y);
+      if ((wantDc !== 0 && wantDc === -curDc) || (wantDr !== 0 && wantDr === -curDr)) {
+        actor.stepTargetCol -= curDc;
+        actor.stepTargetRow -= curDr;
+      }
+    }
+
+    let guard = 0;
+    while (moveBudget > 0.00001 && guard++ < 6) {
+      if (!actor.isStepping) {
+        const c = Math.floor(actor.x);
+        const r = Math.floor(actor.y);
+        actor.x = c + 0.5;
+        actor.y = r + 0.5;
+        if ((wantDc !== 0 || wantDr !== 0) && this.canStepToTile(actor, c + wantDc, r + wantDr, wantDc, wantDr)) {
+          actor.stepTargetCol = c + wantDc;
+          actor.stepTargetRow = r + wantDr;
+          actor.isStepping = true;
+        } else {
+          break;
+        }
+      }
+
+      const tx = (actor.stepTargetCol ?? Math.floor(actor.x)) + 0.5;
+      const ty = (actor.stepTargetRow ?? Math.floor(actor.y)) + 0.5;
+      const dx = tx - actor.x;
+      const dy = ty - actor.y;
+      const dist = Math.hypot(dx, dy);
+      if (Math.abs(dx) > Math.abs(dy)) actor.y = ty;
+      else if (Math.abs(dy) > Math.abs(dx)) actor.x = tx;
+
+      if (dist <= moveBudget) {
+        actor.x = tx;
+        actor.y = ty;
+        moveBudget -= dist;
+        actor.isStepping = false;
+      } else {
+        actor.x += (dx / dist) * moveBudget;
+        actor.y += (dy / dist) * moveBudget;
+        moveBudget = 0;
+      }
+    }
+
+    actor.vx = (actor.x - prevX) / Math.max(dt, 0.001);
+    actor.vy = (actor.y - prevY) / Math.max(dt, 0.001);
+    this.updateActorMoveVisuals(actor, dt, prevX, prevY);
+  }
+
   private moveActor(actor: Actor, dirX: number, dirY: number, dt: number): void {
+    if (actor.isPlayer) {
+      this.moveActorGrid(actor, dirX, dirY, dt);
+      return;
+    }
     const tuning = this.getAutoTuning();
     const deadzone = 0.12;
     let mx = Math.abs(dirX) > deadzone ? dirX : 0;
@@ -1809,6 +1914,10 @@ export class BomberGameEngine {
       }
     }
 
+    this.updateActorMoveVisuals(actor, dt, prevX, prevY);
+  }
+
+  private updateActorMoveVisuals(actor: Actor, dt: number, prevX: number, prevY: number): void {
     const faceBlend = 1 - Math.exp(-14 * dt);
     actor.renderFacingX += (actor.facingX - actor.renderFacingX) * faceBlend;
     actor.renderFacingY += (actor.facingY - actor.renderFacingY) * faceBlend;
@@ -1854,6 +1963,14 @@ export class BomberGameEngine {
 
     for (const pad of this.boostPads) {
       if (pad.col === col && pad.row === row) {
+        if (actor.isPlayer) {
+          if (!actor.isStepping && this.canStepToTile(actor, col + pad.dirX, row + pad.dirY, pad.dirX, pad.dirY)) {
+            actor.stepTargetCol = col + pad.dirX;
+            actor.stepTargetRow = row + pad.dirY;
+            actor.isStepping = true;
+          }
+          continue;
+        }
         const pushX = pad.dirX * 3.2 * dt;
         const pushY = pad.dirY * 3.2 * dt;
         if (!this.collidesAt(actor, actor.x + pushX, actor.y + pushY)) {
@@ -1871,6 +1988,7 @@ export class BomberGameEngine {
             this.spawnBurst(actor.x, actor.y, portal.color, 10);
             actor.x = portal.pairCol + 0.5;
             actor.y = portal.pairRow + 0.5;
+            actor.isStepping = false;
             actor.portalCooldown = 2.2;
             actor.squashX = 0.76;
             actor.squashY = 1.28;

@@ -256,6 +256,9 @@ export interface Actor {
   suitColor: string;
   accentColor: string;
   aiDecisionTimer: number;
+  isStepping?: boolean;
+  stepTargetCol?: number;
+  stepTargetRow?: number;
   canKick?: boolean;
   maxFireTimer?: number;
   pierceTimer?: number;
