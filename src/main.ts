@@ -150,6 +150,7 @@ function bootstrap(): void {
             <button type="button" class="seg-btn" data-ctrl="ARROWS">${t('CTRL_ARROWS')}</button>
           </div>
         </div>
+        <button id="btn-emergency-ad" class="btn btn-reward" type="button">${t('EMERGENCY_BOOST_AD')}</button>
         <button id="btn-resume" class="btn btn-primary" type="button">${t('RESUME')}</button>
         <div class="btn-row">
           <button id="btn-restart" class="btn btn-secondary" type="button">${t('RESTART')}</button>
@@ -173,6 +174,7 @@ function bootstrap(): void {
         <div class="modal-heading">${t('KNOCKED_OUT')}</div>
         <div id="gameover-sub" class="modal-sub"></div>
         <button id="btn-revive-ad" class="btn btn-reward" type="button">${t('REVIVE_AD')}</button>
+        <button id="btn-skip-stage-ad" class="btn btn-reward" type="button">${t('SKIP_STAGE_AD')}</button>
         <div class="btn-row">
           <button id="btn-rank-over" class="btn btn-secondary" type="button">${t('RANK_BTN')}</button>
           <button id="btn-play-again" class="btn btn-primary" type="button">${t('PLAY_AGAIN')}</button>
@@ -262,6 +264,7 @@ function bootstrap(): void {
 
   const overlayPause = document.getElementById('overlay-pause') as HTMLDivElement;
   const btnResume = document.getElementById('btn-resume') as HTMLButtonElement;
+  const btnEmergencyAd = document.getElementById('btn-emergency-ad') as HTMLButtonElement;
   const btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
   const btnBackTitle = document.getElementById('btn-back-title') as HTMLButtonElement;
 
@@ -275,6 +278,7 @@ function bootstrap(): void {
   const overlayGameOver = document.getElementById('overlay-gameover') as HTMLDivElement;
   const gameoverSub = document.getElementById('gameover-sub') as HTMLDivElement;
   const btnReviveAd = document.getElementById('btn-revive-ad') as HTMLButtonElement;
+  const btnSkipStageAd = document.getElementById('btn-skip-stage-ad') as HTMLButtonElement;
   const btnRankOver = document.getElementById('btn-rank-over') as HTMLButtonElement;
   const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElement;
 
@@ -662,6 +666,7 @@ function bootstrap(): void {
   });
 
   btnPause.addEventListener('click', () => engine.togglePause());
+  btnEmergencyAd.addEventListener('click', () => void engine.activateEmergencyBoostWithAd());
   btnResume.addEventListener('click', () => engine.resumeGame());
   btnRestart.addEventListener('click', () => {
     if (!engine.retryCurrentStage()) overlayNoLives.classList.remove('hidden');
@@ -670,6 +675,7 @@ function bootstrap(): void {
   btnDoubleAd.addEventListener('click', () => void engine.claimDoubleCoinsWithAd());
   btnNextStage.addEventListener('click', () => void engine.nextStage());
   btnReviveAd.addEventListener('click', () => void engine.reviveWithAd());
+  btnSkipStageAd.addEventListener('click', () => void engine.skipStageWithAd());
   btnPlayAgain.addEventListener('click', () => {
     if (!engine.retryCurrentStage()) overlayNoLives.classList.remove('hidden');
   });

@@ -11,7 +11,9 @@ export type RewardPlacement =
   | 'extra_lives'
   | 'unlock_skin'
   | 'unlock_bomb'
-  | 'unlock_hero';
+  | 'unlock_hero'
+  | 'emergency_shield'
+  | 'skip_stage';
 export type ControlScheme = 'BOTH' | 'WASD' | 'ARROWS';
 export type GameMode = 'RANKED' | 'CAMPAIGN';
 export type HeroId = 'PYRO' | 'VOLT' | 'GEAR' | 'FROST';

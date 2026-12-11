@@ -58,6 +58,8 @@ export const STRINGS: Record<LocaleCode, Record<string, string>> = {
     KNOCKED_OUT: 'KNOCKED OUT!',
     GAME_OVER_SUB: 'Score: {score} • Best: {best}',
     REVIVE_AD: 'REVIVE + SHIELD (AD)',
+    SKIP_STAGE_AD: '⏭️ SKIP STAGE (AD)',
+    EMERGENCY_BOOST_AD: '🛡️ SHIELD + FREEZE BOTS (AD)',
     PLAY_AGAIN: 'RETRY (-1 ❤️)',
     AD_LOADING: 'WATCHING AD...',
     CHIBI_STYLE: 'CHIBI SKINS (GOLD OR AD)',

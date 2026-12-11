@@ -606,6 +606,71 @@ export class BomberGameEngine {
     this.emitHud();
   }
 
+  public async activateEmergencyBoostWithAd(): Promise<void> {
+    if (this.adBusy || !this.userPaused || this.phase !== 'PLAYING') return;
+    this.sound.playClick();
+    this.adBusy = true;
+    this.emitHud();
+    const granted = await this.sdk.showRewardedAd('emergency_shield');
+    this.adBusy = false;
+    if (granted) {
+      const player = this.actors.find((a) => a.isPlayer && a.alive);
+      if (player) {
+        player.hasShield = true;
+        player.invulnTimer = 4.0;
+        this.spawnPopup(player.x, player.y - 0.5, 'SHIELD + FREEZE!', '#38bdf8');
+      }
+      for (const bot of this.actors) {
+        if (!bot.isPlayer && bot.alive) {
+          bot.freezeTimer = Math.max(bot.freezeTimer, 5.0);
+        }
+      }
+      this.userPaused = false;
+      this.sound.setPaused(this.systemPaused);
+      this.sound.playPowerUp();
+      this.lastFrameMs = performance.now();
+    }
+    this.emitHud();
+  }
+
+  public async skipStageWithAd(): Promise<void> {
+    if (this.adBusy || this.phase !== 'KNOCKED_OUT') return;
+    this.sound.playClick();
+    this.adBusy = true;
+    this.emitHud();
+    const granted = await this.sdk.showRewardedAd('skip_stage');
+    this.adBusy = false;
+    if (granted) {
+      // Refund lost life and advance to next stage/chapter cleanly
+      this.saveData.lives = Math.min(MAX_LIVES, this.saveData.lives + 1);
+      if (this.saveData.gameMode === 'CAMPAIGN') {
+        if (this.saveData.campaignChapter < 4) {
+          this.saveData.campaignChapter += 1;
+          this.saveData.unlockedChapters = Math.max(
+            this.saveData.unlockedChapters,
+            this.saveData.campaignChapter
+          );
+        }
+      } else {
+        if (this.saveData.currentStage < 10) {
+          this.saveData.currentStage += 1;
+        } else if (this.saveData.currentWorld < 6) {
+          this.saveData.currentWorld += 1;
+          this.saveData.currentStage = 1;
+          this.saveData.unlockedWorlds = Math.max(
+            this.saveData.unlockedWorlds,
+            this.saveData.currentWorld
+          );
+        }
+      }
+      void this.sdk.saveData(this.saveData);
+      this.sound.playPowerUp();
+      this.startCampaignStage();
+      return;
+    }
+    this.emitHud();
+  }
+
   /**
    * Automatic progressive difficulty starting at a smart, lively Medium level (W1-1)
    * and escalating smoothly across every Stage & World.
