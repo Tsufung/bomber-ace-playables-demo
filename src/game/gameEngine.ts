@@ -10,6 +10,7 @@ import {
   YTGameSDKManager,
 } from '../sdk/sdkManager';
 import { ChibiRenderer } from './chibiRenderer';
+import { BomberPixelFxOverlay, bombStyleToPixelFx } from './pixelFxOverlay';
 import {
   ActiveMapTheme,
   Actor,
@@ -117,6 +118,7 @@ export class BomberGameEngine {
   private flames: FlameCell[] = [];
   private powerUps: PowerUpItem[] = [];
   private particles: Particle[] = [];
+  private pixelFx = new BomberPixelFxOverlay();
   private shockwaves: ShockwaveRing[] = [];
   private debris: DebrisShard[] = [];
   private popups: FloatingPopup[] = [];
@@ -426,6 +428,7 @@ export class BomberGameEngine {
   }
 
   private setupActiveLevel(applyBonus: boolean): void {
+    this.pixelFx.clear();
     if (this.gameMode === 'CAMPAIGN') {
       this.setupStoryChapter(this.campaignChapter, applyBonus);
     } else {
@@ -1431,6 +1434,7 @@ export class BomberGameEngine {
 
     if (!this.isPaused()) {
       this.time += dt;
+      this.pixelFx.update(dt);
       if (this.phase === 'PLAYING') {
         this.updatePlaying(dt);
       } else {
@@ -2105,6 +2109,7 @@ export class BomberGameEngine {
 
     this.addFlameCell(bomb.col, bomb.row, true, bomb.style, 'CORE', false, bomb.isFrost);
     this.spawnBurst(bomb.col + 0.5, bomb.row + 0.5, spec.particleColor, 14);
+    this.pixelFx.spawn(bombStyleToPixelFx(bomb.style), bomb.col + 0.5, bomb.row + 0.5, 0.95);
 
     const dirs: Array<[number, number]> = [
       [1, 0],
@@ -2154,6 +2159,7 @@ export class BomberGameEngine {
     this.shakeIntensity = 9;
     this.shockwaves.push({ x: tc + 0.5, y: tr + 0.5, color: '#ef4444', age: 0, maxAge: 0.42, maxRadius: 2.6 });
     this.spawnDebris(tc + 0.5, tr + 0.5, '#ef4444', 10);
+    this.pixelFx.spawn('tnt', tc + 0.5, tr + 0.5, 1.15);
     for (let dr = -1; dr <= 1; dr++) {
       for (let dc = -1; dc <= 1; dc++) {
         const c = tc + dc;
@@ -2439,6 +2445,7 @@ export class BomberGameEngine {
         actor.hasShield = false;
         actor.invulnTimer = 1.6;
         this.spawnBurst(actor.x, actor.y, '#38bdf8', 12);
+        this.pixelFx.spawn('shield', actor.x, actor.y, 0.9);
         if (actor.isPlayer) {
           this.spawnPopup(actor.x, actor.y - 0.5, 'SHIELD SAVED!', '#38bdf8');
           this.emitHud();
@@ -2454,6 +2461,7 @@ export class BomberGameEngine {
         this.shakeTimer = 0.22;
         this.shakeIntensity = 7;
         this.spawnBurst(actor.x, actor.y, '#facc15', 16);
+        this.pixelFx.spawn('crit', actor.x, actor.y, 1.0);
         this.sound.playKnockout();
         this.addScore(200);
         this.spawnPopup(actor.x, actor.y - 0.7, `BOSS -1 HP!`, '#f87171');
@@ -2463,6 +2471,12 @@ export class BomberGameEngine {
 
       actor.alive = false;
       this.spawnBurst(actor.x, actor.y, actor.helmetColor, actor.isBoss ? 32 : 18);
+      this.pixelFx.spawn(
+        actor.isPlayer ? 'death' : actor.isBoss ? 'bossKo' : 'crit',
+        actor.x,
+        actor.y,
+        actor.isBoss ? 1.35 : 1.0,
+      );
       this.sound.playKnockout();
 
       if (!actor.isPlayer) {
@@ -2921,6 +2935,7 @@ export class BomberGameEngine {
       tutorialStep: this.phase === 'PLAYING' ? this.tutorialStep : 2,
       shakeX,
       shakeY,
+      pixelFx: this.pixelFx,
     });
   }
 

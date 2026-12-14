@@ -1,4 +1,5 @@
 import { t } from '../i18n/strings';
+import { BomberPixelFxOverlay } from './pixelFxOverlay';
 import {
   ActiveMapTheme,
   Actor,
@@ -46,6 +47,7 @@ export interface RenderContextState {
   tutorialStep: number;
   shakeX: number;
   shakeY: number;
+  pixelFx?: BomberPixelFxOverlay;
 }
 
 interface BiomePalette {
@@ -346,6 +348,9 @@ export class ChibiRenderer {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+
+    // 6.5 Authentic PixelFX Software Pixel-Art VFX Layer
+    state.pixelFx?.render(ctx, ts);
 
     // 7. Visual Tutorial
     if (state.tutorialStep < 2) {
